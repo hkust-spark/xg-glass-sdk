@@ -9,11 +9,15 @@ import com.xgglass.core.CaptureOptions
 import com.xgglass.core.ConnectionState
 import com.xgglass.core.GlassesEvent
 import io.mockk.unmockkAll
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -438,6 +442,133 @@ class OmiBleFakeHarnessTest {
 
         assertTrue(connected.await().exceptionOrNull() is GlassesError.NotConnected)
         assertEquals(ConnectionState.Disconnected, client.state.value)
+    }
+
+    @Test(timeout = 10_000)
+    fun disconnectWhileScanningEndsConnectAndIgnoresALateScanResult() = runBlocking {
+        val fake = FakeOmiBlePeripheral()
+        val client = OmiGlassesClient(fake.context)
+        val connected = async { client.connect() }
+        fake.awaitScanStarted()
+
+        client.disconnect()
+        fake.deliverScanResult()
+
+        assertSame(GlassesError.NotConnected, withTimeout(1_000) { connected.await() }.exceptionOrNull())
+        assertEquals(ConnectionState.Disconnected, client.state.value)
+    }
+
+    @Test(timeout = 10_000)
+    fun disconnectDuringGattSetupEndsConnectAndClosesTheLink() = runBlocking {
+        val fake = FakeOmiBlePeripheral()
+        val client = OmiGlassesClient(fake.context)
+        val connected = async { client.connect() }
+        fake.awaitScanStarted()
+        fake.deliverScanResult()
+        fake.awaitGattCallback()
+
+        client.disconnect()
+
+        assertSame(GlassesError.NotConnected, withTimeout(1_000) { connected.await() }.exceptionOrNull())
+        assertEquals(ConnectionState.Disconnected, client.state.value)
+        verify { fake.gatt.close() }
+    }
+
+    @Test(timeout = 10_000)
+    fun failedServiceDiscoveryClosesTheLink() = runBlocking {
+        val fake = FakeOmiBlePeripheral()
+        val client = OmiGlassesClient(fake.context)
+        val connected = async { client.connect() }
+        fake.awaitScanStarted()
+        fake.deliverScanResult()
+        fake.awaitGattCallback()
+        fake.connectionStateChange()
+        fake.mtuChanged()
+
+        fake.servicesDiscovered(withButtonService = false, status = 129)
+
+        assertTrue(connected.await().exceptionOrNull() is GlassesError.Transport)
+        verify { fake.gatt.close() }
+    }
+
+    @Test(timeout = 10_000)
+    fun photoWithALostChunkFailsInsteadOfReturningACorruptImage() = runBlocking {
+        val fake = FakeOmiBlePeripheral()
+        val client = OmiGlassesClient(fake.context)
+        connectThroughServices(client, fake, withButtonService = false, withTimeSyncService = false)
+        val capture = async { client.capturePhoto(CaptureOptions(timeoutMs = 5_000)) }
+        fake.awaitDescriptorWrite(OmiGlassesClient.PHOTO_DATA_UUID)
+        fake.ackDescriptorWrite(OmiGlassesClient.PHOTO_DATA_UUID)
+        fake.awaitCharacteristicWrite(OmiGlassesClient.PHOTO_CONTROL_UUID)
+        fake.ackCharacteristicWrite(OmiGlassesClient.PHOTO_CONTROL_UUID)
+        val endOfPhoto = byteArrayOf(0xFF.toByte(), 0xFF.toByte())
+
+        // A leftover end marker with no data is not a photo.
+        fake.notifyCharacteristic(OmiGlassesClient.PHOTO_DATA_UUID, endOfPhoto)
+        yield()
+        assertFalse(capture.isCompleted)
+
+        fake.notifyCharacteristic(OmiGlassesClient.PHOTO_DATA_UUID, byteArrayOf(0, 0, 0xFF.toByte(), 0xD8.toByte()))
+        fake.notifyCharacteristic(OmiGlassesClient.PHOTO_DATA_UUID, byteArrayOf(2, 0, 0xFF.toByte(), 0xD9.toByte()))
+        fake.notifyCharacteristic(OmiGlassesClient.PHOTO_DATA_UUID, endOfPhoto)
+
+        assertTrue(capture.await().exceptionOrNull() is GlassesError.Transport)
+    }
+
+    @Test(timeout = 10_000)
+    fun stopInACancelledCoroutineTurnsTheMicrophoneOffAndKeepsTheLink() = runBlocking {
+        val fake = FakeOmiBlePeripheral()
+        val client = OmiGlassesClient(fake.context)
+        connectThroughServices(client, fake, withButtonService = false, withTimeSyncService = false)
+        val session = startMicrophone(client, fake)
+        val recording = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                session.stop()
+            }
+        }
+
+        recording.cancel()
+        eventually {
+            fake.recordedOps().filterIsInstance<FakeOmiBlePeripheral.DescriptorWrite>().takeIf { it.size == 2 }
+        }
+        fake.ackDescriptorWrite(OmiGlassesClient.AUDIO_DATA_UUID)
+        recording.join()
+
+        assertEquals(ConnectionState.Connected, client.state.value)
+        verify { fake.gatt.setCharacteristicNotification(any(), false) }
+        client.disconnect()
+    }
+
+    @Test(timeout = 10_000)
+    fun slowCollectorStillGetsTheEndOfStream() = runBlocking {
+        val fake = FakeOmiBlePeripheral()
+        val client = OmiGlassesClient(fake.context)
+        connectThroughServices(client, fake, withButtonService = false, withTimeSyncService = false)
+        val session = startMicrophone(client, fake)
+        val gate = CompletableDeferred<Unit>()
+        val last = async(start = CoroutineStart.UNDISPATCHED) {
+            session.audio.first { chunk ->
+                gate.await()
+                chunk.endOfStream
+            }
+        }
+
+        repeat(200) { fake.notifyCharacteristic(OmiGlassesClient.AUDIO_DATA_UUID, byteArrayOf(0, 0, 0, 1, 2)) }
+        client.disconnect()
+        gate.complete(Unit)
+
+        assertTrue(withTimeout(2_000) { last.await() }.endOfStream)
+    }
+
+    private suspend fun startMicrophone(client: OmiGlassesClient, fake: FakeOmiBlePeripheral) = coroutineScope {
+        val started = async { client.startMicrophone(MicrophoneOptions()) }
+        fake.awaitCharacteristicRead(OmiGlassesClient.AUDIO_CODEC_UUID)
+        fake.ackCharacteristicRead(OmiGlassesClient.AUDIO_CODEC_UUID, byteArrayOf(21))
+        fake.awaitDescriptorWrite(OmiGlassesClient.AUDIO_DATA_UUID)
+        fake.ackDescriptorWrite(OmiGlassesClient.AUDIO_DATA_UUID)
+        started.await().getOrThrow()
     }
 
     private suspend fun connectAndEnableButtons(

@@ -2,6 +2,7 @@ package com.xgglass.device.rayneo.installer
 
 import android.content.Context
 import android.net.Uri
+import com.tananaev.adblib.AdbAuthenticationFailedException
 import com.tananaev.adblib.AdbBase64
 import com.tananaev.adblib.AdbConnection
 import com.tananaev.adblib.AdbCrypto
@@ -13,16 +14,15 @@ import com.xgglass.core.GlassesEvent
 import com.xgglass.core.GlassesModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -30,6 +30,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -63,31 +64,20 @@ class RayNeoDeviceManager(
 
         return withContext(Dispatchers.IO) {
             val result = try {
-                try {
-                    withTimeout(config.connectTimeoutMs) {
-                        val installer = AdbRemoteInstaller(context.applicationContext, config.connectTimeoutMs)
-                        val apk = openApkSource(config.apk)
-
-                        apk.input.use { input ->
-                            val output = installer.pushAndInstall(
-                                host = config.host,
-                                input = input,
-                                totalBytes = apk.totalBytes,
-                                remoteDir = config.remoteDir,
-                                preferredRemoteFileName = config.preferredRemoteFileName,
-                                log = { msg -> emitLog("RayNeo installer: $msg") },
-                            )
-
-                            val ok = output.contains("Success", ignoreCase = true)
-                            if (!ok) {
-                                throw GlassesError.Transport("Install failed: $output")
-                            }
-                        }
+                val installer = createInstaller { msg -> emitLog("RayNeo installer: $msg") }
+                val apk = openApkSource(config.apk)
+                apk.input.use { input ->
+                    val output = installer.pushAndInstall(
+                        host = config.host,
+                        input = input,
+                        totalBytes = apk.totalBytes,
+                        remoteDir = config.remoteDir,
+                        preferredRemoteFileName = config.preferredRemoteFileName,
+                    )
+                    if (!output.contains("Success", ignoreCase = true)) {
+                        throw GlassesError.Transport("Install failed: $output")
                     }
-                } catch (_: TimeoutCancellationException) {
-                    throw GlassesError.Timeout("RayNeo installer connect")
                 }
-
                 Result.success(Unit)
             } catch (ce: CancellationException) {
                 _state.value = DeviceManagerState.Idle
@@ -131,22 +121,29 @@ class RayNeoDeviceManager(
                 val json = JSONObject(settings).toString()
                 val jsonBytes = json.toByteArray(Charsets.UTF_8)
 
-                val installer = AdbRemoteInstaller(context.applicationContext, config.connectTimeoutMs)
+                val installer = createInstaller { msg -> emitLog("RayNeo settings: $msg") }
                 installer.pushFile(
                     host = config.host,
                     remotePath = SETTINGS_REMOTE_PATH,
                     input = ByteArrayInputStream(jsonBytes),
                     totalBytes = jsonBytes.size.toLong(),
-                    log = { msg -> emitLog("RayNeo settings: $msg") },
                 )
 
                 Result.success(Unit)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 val err = GlassesError.Transport("Failed to push settings: ${e.message ?: e::class.java.simpleName}", e)
                 Result.failure(err)
             }
         }
     }
+
+    private fun createInstaller(log: (String) -> Unit) = AdbRemoteInstaller(
+        keyDir = File(context.applicationContext.filesDir, "adbkeys"),
+        connectTimeoutMs = config.connectTimeoutMs,
+        log = log,
+    )
 
     private fun emitLog(message: String) {
         _events.tryEmit(GlassesEvent.Log(message))
@@ -196,6 +193,10 @@ data class RayNeoInstallerConfig(
     val remoteDir: String = "/data/local/tmp",
     /** Optional remote file name; if null, a timestamped name will be used. */
     val preferredRemoteFileName: String? = null,
+    /**
+     * Limit for connecting to the glasses. A phone they do not know yet gets the same time again
+     * for the user to accept the ADB prompt. Copying and installing the APK are not included.
+     */
     val connectTimeoutMs: Long = 30_000,
 )
 
@@ -220,62 +221,65 @@ sealed interface RayNeoApkSource {
  *
  * - Connect to adbd on host:5555
  * - Push APK to /data/local/tmp via sync:
- * - Install via `pm install -r`
+ * - Install via `pm install -r`, then delete the pushed copy
+ *
+ * adblib blocks its caller. [runInterruptible] interrupts it on cancellation, and the socket read
+ * timeout ends it when the glasses go silent, for example because Wi-Fi dropped.
  */
-private class AdbRemoteInstaller(
-    private val context: Context,
+internal class AdbRemoteInstaller(
+    private val keyDir: File,
     private val connectTimeoutMs: Long,
+    private val port: Int = ADB_PORT,
+    private val base64: AdbBase64 = AdbBase64 { data ->
+        android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP)
+    },
+    private val log: (String) -> Unit,
 ) {
 
-    fun pushAndInstall(
+    suspend fun pushAndInstall(
         host: String,
         input: InputStream,
         totalBytes: Long?,
         remoteDir: String,
         preferredRemoteFileName: String?,
-        log: (String) -> Unit,
-    ): String {
-        val (connection, socket) = connect(host, log)
-        connection.use {
-            socket.use {
-                val fileName = buildRemoteApkFileName(preferredRemoteFileName)
-                val remotePath = remoteDir.trimEnd('/') + "/" + fileName
+    ): String = runInterruptible(Dispatchers.IO) {
+        connect(host).use { connection ->
+            val fileName = buildRemoteApkFileName(preferredRemoteFileName)
+            val remotePath = remoteDir.trimEnd('/') + "/" + fileName
 
-                log("Push APK -> $remotePath")
-                SyncProtocol.push(
-                    connection = connection,
-                    remotePath = remotePath,
-                    input = input,
-                    totalBytes = totalBytes,
-                    log = log,
-                )
+            log("Push APK -> $remotePath")
+            SyncProtocol.push(
+                connection = connection,
+                remotePath = remotePath,
+                input = input,
+                totalBytes = totalBytes,
+                log = log,
+            )
 
-                log("Install: pm install -r $remotePath")
-                return ShellProtocol.run(connection, "pm install -r \"$remotePath\"", log).trim()
-            }
+            log("Install: pm install -r $remotePath")
+            val output = ShellProtocol.run(connection, "pm install -r ${shellQuote(remotePath)}", log).trim()
+            // Best effort: the package manager has made its own copy by now.
+            runCatching { ShellProtocol.run(connection, "rm -f ${shellQuote(remotePath)}", log) }
+            output
         }
     }
 
-    fun pushFile(
+    suspend fun pushFile(
         host: String,
         remotePath: String,
         input: InputStream,
         totalBytes: Long?,
-        log: (String) -> Unit,
-    ) {
-        val (connection, socket) = connect(host, log)
-        connection.use {
-            socket.use {
-                log("Push file -> $remotePath")
-                SyncProtocol.push(
-                    connection = connection,
-                    remotePath = remotePath,
-                    input = input,
-                    totalBytes = totalBytes,
-                    log = log,
-                )
-                log("File pushed OK")
-            }
+    ): Unit = runInterruptible(Dispatchers.IO) {
+        connect(host).use { connection ->
+            log("Push file -> $remotePath")
+            SyncProtocol.push(
+                connection = connection,
+                remotePath = remotePath,
+                input = input,
+                totalBytes = totalBytes,
+                log = log,
+            )
+            log("File pushed OK")
         }
     }
 
@@ -301,31 +305,47 @@ private class AdbRemoteInstaller(
         return if (safe.length <= 120) safe else safe.take(120)
     }
 
-    private fun connect(host: String, log: (String) -> Unit): Pair<AdbConnection, Socket> {
-        val socket = Socket()
-        socket.connect(InetSocketAddress(host, 5555), connectTimeoutMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-        socket.tcpNoDelay = true
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
+    private fun connect(host: String): AdbConnection {
         val crypto = loadOrCreateKeys()
-        val connection = AdbConnection.create(socket, crypto)
-
-        try {
-            // Abort on unauthorized to show clearer logs (same behavior as the sample).
-            connection.connect(connectTimeoutMs, TimeUnit.MILLISECONDS, true)
-        } catch (e: Exception) {
-            log("May be unauthorized: accept the ADB prompt on the glasses and retry.")
-            connection.connect(connectTimeoutMs, TimeUnit.MILLISECONDS, false)
+        return try {
+            open(host, crypto, askForAuthorization = false)
+        } catch (_: AdbAuthenticationFailedException) {
+            // The glasses do not know our key yet. Only a new connection can offer it to them:
+            // adblib gives up on this one, and an AdbConnection cannot be connected twice.
+            log("Accept the ADB prompt on the glasses to continue.")
+            open(host, crypto, askForAuthorization = true)
         }
-
-        return connection to socket
     }
 
-    private fun loadOrCreateKeys(): AdbCrypto {
-        val dir = File(context.filesDir, "adbkeys").apply { mkdirs() }
-        val priv = File(dir, "adbkey")
-        val pub = File(dir, "adbkey.pub")
+    private fun open(host: String, crypto: AdbCrypto, askForAuthorization: Boolean): AdbConnection {
+        val socket = Socket()
+        try {
+            socket.connect(InetSocketAddress(host, port), connectTimeoutMs.toIntTimeout())
+            socket.tcpNoDelay = true
+            socket.soTimeout = maxOf(connectTimeoutMs, SILENCE_TIMEOUT_MS).toIntTimeout()
+            val connection = AdbConnection.create(socket, crypto)
+            val abortOnUnauthorized = !askForAuthorization
+            if (!connection.connect(connectTimeoutMs, TimeUnit.MILLISECONDS, abortOnUnauthorized)) {
+                throw GlassesError.Timeout(
+                    if (askForAuthorization) "RayNeo ADB prompt (not accepted on the glasses)" else "RayNeo ADB connect"
+                )
+            }
+            return connection
+        } catch (e: Exception) {
+            // Also ends adblib's reader thread.
+            runCatching { socket.close() }
+            throw if (e is SocketTimeoutException) GlassesError.Timeout("RayNeo ADB connect") else e
+        }
+    }
 
-        val base64 = AdbBase64 { data -> android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP) }
+    private fun Long.toIntTimeout(): Int = coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+    private fun loadOrCreateKeys(): AdbCrypto {
+        keyDir.mkdirs()
+        val priv = File(keyDir, "adbkey")
+        val pub = File(keyDir, "adbkey.pub")
 
         return if (priv.exists() && pub.exists()) {
             AdbCrypto.loadAdbKeyPair(base64, priv, pub)
@@ -334,6 +354,13 @@ private class AdbRemoteInstaller(
             crypto.saveAdbKeyPair(priv, pub)
             crypto
         }
+    }
+
+    private companion object {
+        const val ADB_PORT = 5555
+
+        /** `pm install` can stay silent for a while, so this is much longer than a normal reply. */
+        const val SILENCE_TIMEOUT_MS = 180_000L
     }
 }
 

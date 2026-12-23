@@ -8,11 +8,11 @@ internal sealed interface OmiPhotoResult {
     /** End-of-image reached; [jpegBytes] is the assembled (SOI-aligned) JPEG. */
     class Complete(val jpegBytes: ByteArray) : OmiPhotoResult
 
-    /**
-     * A packet arrived out of order. The payload is still buffered (best-effort,
-     * matching the Android client), but callers should log the gap.
-     */
+    /** A packet was lost. Callers should log the gap; the image will end as [Damaged]. */
     data class DroppedChunk(val expected: Int, val got: Int) : OmiPhotoResult
+
+    /** End-of-image reached, but at least one packet was lost, so the JPEG would be corrupt. */
+    object Damaged : OmiPhotoResult
 }
 
 /**
@@ -28,11 +28,13 @@ internal sealed interface OmiPhotoResult {
 internal class OmiPhotoAssembler {
     private val buffer = ArrayList<Byte>()
     private var lastChunkId = -1
+    private var chunkLost = false
 
     /** Discard any partially-assembled image (e.g. before starting a new capture). */
     fun reset() {
         buffer.clear()
         lastChunkId = -1
+        chunkLost = false
     }
 
     /**
@@ -55,7 +57,9 @@ internal class OmiPhotoAssembler {
                 return OmiPhotoResult.Incomplete
             }
             val raw = buffer.toByteArray()
+            val damaged = chunkLost
             reset()
+            if (damaged) return OmiPhotoResult.Damaged
             val start = findJpegStart(raw)
             val jpeg = if (start > 0) raw.copyOfRange(start, raw.size) else raw
             return OmiPhotoResult.Complete(jpeg)
@@ -66,7 +70,7 @@ internal class OmiPhotoAssembler {
 
         return when {
             packetId == 0 -> {
-                buffer.clear()
+                reset()
                 lastChunkId = 0
                 appendPayload(payload)
                 OmiPhotoResult.Incomplete
@@ -81,6 +85,7 @@ internal class OmiPhotoAssembler {
             else -> {
                 val result = OmiPhotoResult.DroppedChunk(expected = lastChunkId + 1, got = packetId)
                 lastChunkId = packetId
+                chunkLost = true
                 appendPayload(payload)
                 result
             }

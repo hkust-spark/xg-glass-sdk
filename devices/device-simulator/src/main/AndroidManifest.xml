@@ -10,11 +10,4 @@
         </intent>
     </queries>
 
-    <application>
-        <activity
-            android:name="com.xgglass.device.sim.SimDisplayActivity"
-            android:exported="false"
-            android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
-    </application>
-
 </manifest>

@@ -27,6 +27,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -55,8 +56,11 @@ import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
 import platform.Foundation.NSRecursiveLock
+import platform.Foundation.NSThread
 import platform.Foundation.create
 import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -128,31 +132,29 @@ class OmiIosGlassesClient(
                         handleCentralState(manager)
 
                         continuation.invokeOnCancellation {
-                            if (connectContinuation === continuation) {
-                                connectContinuation = null
+                            runOnMain {
+                                if (connectContinuation === continuation) connectContinuation = null
                             }
-                            manager.stopScan()
-                            peripheral?.let(manager::cancelPeripheralConnection)
                         }
                     }
                 }
             } catch (error: TimeoutCancellationException) {
-                cleanupConnectionObjects()
+                closeLink()
                 throw GlassesError.Timeout("Omi connect")
             } catch (error: CancellationException) {
-                cleanupConnectionObjects()
+                closeLink()
                 throw error
             }
         }
     }
 
     override suspend fun disconnect() {
-        withContext(Dispatchers.Main) {
+        // Teardown must finish even if the caller is cancelled, or the link would stay open.
+        withContext(Dispatchers.Main + NonCancellable) {
+            abortConnect()
             failCapture(GlassesError.NotConnected)
             finishAudioSession()
-            centralManager?.stopScan()
-            peripheral?.let { centralManager?.cancelPeripheralConnection(it) }
-            cleanupConnectionObjects()
+            closeLink()
             resetCapabilities()
             _state.value = ConnectionState.Disconnected
         }
@@ -336,8 +338,10 @@ class OmiIosGlassesClient(
     }
 
     private fun failConnect(error: GlassesError) {
-        centralManager?.stopScan()
-        cleanupConnectionObjects()
+        // Bluetooth can also go away while connected, with a photo or the microphone in progress.
+        failCapture(error)
+        finishAudioSession()
+        closeLink()
         _state.value = ConnectionState.Error(error)
 
         val continuation = connectContinuation ?: return
@@ -386,6 +390,13 @@ class OmiIosGlassesClient(
     private fun finishAudioSession() {
         audioSession?.emitEndOfStream()
         audioSession = null
+    }
+
+    /** Stop scanning, drop the BLE connection if there is one, and forget it. Call on Main. */
+    private fun closeLink() {
+        centralManager?.stopScan()
+        peripheral?.let { centralManager?.cancelPeripheralConnection(it) }
+        cleanupConnectionObjects()
     }
 
     private fun cleanupConnectionObjects() {
@@ -455,6 +466,9 @@ class OmiIosGlassesClient(
             is OmiPhotoResult.DroppedChunk -> emitWarn(
                 "Omi photo chunk dropped: expected ${result.expected}, got ${result.got}"
             )
+            OmiPhotoResult.Damaged -> failCapture(
+                GlassesError.Transport("Omi photo is incomplete: a chunk was lost")
+            )
             OmiPhotoResult.Incomplete -> Unit
         }
     }
@@ -504,7 +518,11 @@ class OmiIosGlassesClient(
 
     private inner class OmiMicrophoneSession(override val format: AudioFormat) : MicrophoneSession {
 
-        private val chunks = MutableSharedFlow<AudioChunk>(extraBufferCapacity = 128)
+        private val chunks = MutableSharedFlow<AudioChunk>(
+            extraBufferCapacity = 128,
+            // Drop old audio rather than the newest chunk, which may be the end-of-stream marker.
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
         private var sequence = 0L
         private var stopped = false
 
@@ -528,8 +546,10 @@ class OmiIosGlassesClient(
             emitEndOfStreamChunk()
         }
 
+        // Often called from a `finally` in a cancelled coroutine, where it must still turn the
+        // microphone off. The GATT timeout keeps it short.
         override suspend fun stop() {
-            withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main + NonCancellable) {
                 microphoneMutex.withLock {
                     if (stopped) return@withLock
                     stopped = true
@@ -552,8 +572,7 @@ class OmiIosGlassesClient(
         }
 
         private fun emitEndOfStreamChunk() {
-            // tryEmit (not emit) so teardown never blocks on a slow subscriber; consumers
-            // treat ConnectionState.Disconnected as authoritative if this chunk is dropped.
+            // tryEmit (not emit) so teardown never blocks on a slow subscriber.
             chunks.tryEmit(
                 AudioChunk(
                     bytes = ByteArray(0),
@@ -851,6 +870,11 @@ class OmiIosGlassesClient(
             emitLog("Omi iOS: wrote photo capture command 0x05 after notifications enabled")
         }
     }
+}
+
+/** Cancellation handlers run on whichever thread cancels, but CoreBluetooth state belongs to Main. */
+private fun runOnMain(block: () -> Unit) {
+    if (NSThread.isMainThread) block() else dispatch_async(dispatch_get_main_queue(), block)
 }
 
 private fun cbUuid(value: String): CBUUID = CBUUID.UUIDWithString(value)

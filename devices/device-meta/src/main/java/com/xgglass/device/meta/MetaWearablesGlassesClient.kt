@@ -57,6 +57,7 @@ import com.xgglass.core.MicrophoneSession
 import com.xgglass.core.PcmFormat
 import com.xgglass.core.PhotoQuality
 import com.xgglass.core.PlayAudioOptions
+import com.xgglass.core.android.PcmPlayback
 import com.xgglass.core.android.openAndroidMicrophone
 import com.xgglass.core.android.playEncodedViaMediaPlayer
 import com.xgglass.core.android.playPcmViaAudioTrack
@@ -119,6 +120,7 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
     @Volatile private var activeDisplay: Display? = null
     @Volatile private var activeMic: MicrophoneSession? = null
     @Volatile private var activePlayer: MediaPlayer? = null
+    private val pcmPlayback = PcmPlayback()
 
     private val sessionLock = Any()
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -126,6 +128,7 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
 
     private val displayLock = Mutex()
     private val captureLock = Mutex()
+    private val microphoneLock = Mutex()
 
     private val audioRouteLock = Any()
     private var audioRouteRefCount = 0
@@ -183,6 +186,7 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
     }
 
     override suspend fun disconnect() {
+        abortConnect()
         sessionWatch?.cancel()
         val session = synchronized(sessionLock) { activeSession.also { activeSession = null } }
         detachDisplayQuietly(session)
@@ -203,6 +207,7 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
         try { activeMic?.stop() } catch (_: Exception) {}
         activeMic = null
         stopEncodedPlayback(activePlayer)
+        pcmPlayback.stop()
         activePlayer = null
         forceClearAudioRoute()
     }
@@ -295,8 +300,21 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
     }
 
     override suspend fun startMicrophone(options: MicrophoneOptions): Result<MicrophoneSession> {
-        if (_state.value !is ConnectionState.Connected) return Result.failure(GlassesError.NotConnected)
+        val link = activeSession
+        if (_state.value !is ConnectionState.Connected || link == null) {
+            return Result.failure(GlassesError.NotConnected)
+        }
         if (!hasRecordAudioPermission()) return Result.failure(GlassesError.PermissionDenied)
+        // Held until the microphone is open, so a second call cannot start one during the warmup.
+        if (!microphoneLock.tryLock()) return Result.failure(GlassesError.Busy)
+        return try {
+            openMicrophone(options, link)
+        } finally {
+            microphoneLock.unlock()
+        }
+    }
+
+    private suspend fun openMicrophone(options: MicrophoneOptions, link: DeviceSession): Result<MicrophoneSession> {
         if (activeMic != null) return Result.failure(GlassesError.Busy)
         if (options.preferredEncoding != AudioEncoding.PCM_S16_LE) {
             return Result.failure(
@@ -307,6 +325,8 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
         return try {
             acquireAudioRoute()
             delay(this.options.audioRouteWarmupMs)
+            // disconnect() has already given up the glasses' audio route, so this would record the phone.
+            if (activeSession !== link) throw GlassesError.NotConnected
 
             val sampleRate = HFP_SAMPLE_RATE_HZ
             val micOptions = options.copy(
@@ -328,6 +348,10 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
                 },
             ).getOrThrow()
             activeMic = session
+            if (activeSession !== link) {
+                session.stop()
+                throw GlassesError.NotConnected
+            }
             emitLog("Meta: microphone started over Bluetooth HFP")
             Result.success(session)
         } catch (ce: CancellationException) {
@@ -346,6 +370,7 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
         return try {
             if (options.interrupt) {
                 stopEncodedPlayback(activePlayer)
+                pcmPlayback.stop()
                 activePlayer = null
             }
 
@@ -372,6 +397,7 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
             format = pcm,
             usageAttributes = AudioAttributes.USAGE_MEDIA,
             interrupt = false,
+            playback = pcmPlayback,
             legacyStreamType = AudioManager.STREAM_MUSIC,
             preferredDevice = preferredOutput,
             unsupportedOpusMessage = "Meta playAudio does not support OPUS PCM playback.",

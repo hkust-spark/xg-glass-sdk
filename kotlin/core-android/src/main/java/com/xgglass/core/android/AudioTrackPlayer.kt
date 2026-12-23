@@ -13,6 +13,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 
+/**
+ * Play [data] and return once it has been heard.
+ *
+ * With [interrupt], whatever [playback] is still playing is stopped first; without it, clips mix.
+ */
 suspend fun playPcmViaAudioTrack(
     data: ByteArray,
     format: PcmFormat,
@@ -25,6 +30,28 @@ suspend fun playPcmViaAudioTrack(
     bufferSizeInBytes: (Int) -> Int = { it.coerceAtLeast(1024) },
     fallbackToLegacyStream: Boolean = false,
     checkInitialized: Boolean = true,
+    playback: PcmPlayback = PcmPlayback(),
+): Result<Unit> {
+    if (interrupt) playback.stop()
+    return playback.track {
+        playPcm(
+            data, format, usageAttributes, legacyStreamType, preferredDevice, unsupportedOpusMessage,
+            uninitializedMessage, bufferSizeInBytes, fallbackToLegacyStream, checkInitialized,
+        )
+    }
+}
+
+private suspend fun playPcm(
+    data: ByteArray,
+    format: PcmFormat,
+    usageAttributes: Int,
+    legacyStreamType: Int?,
+    preferredDevice: AudioDeviceInfo?,
+    unsupportedOpusMessage: String,
+    uninitializedMessage: String,
+    bufferSizeInBytes: (Int) -> Int,
+    fallbackToLegacyStream: Boolean,
+    checkInitialized: Boolean,
 ): Result<Unit> {
     val sampleRate = format.sampleRateHz
     val channels = format.channelCount
@@ -41,8 +68,6 @@ suspend fun playPcmViaAudioTrack(
     }
     val playbackData = if (format.encoding == AudioEncoding.PCM_S8) convertPcm8Signedness(data) else data
 
-    @Suppress("UNUSED_VARIABLE")
-    val shouldInterrupt = interrupt
     val minBuffer = AudioTrack.getMinBufferSize(sampleRate, channelMask, encoding)
     val bufferSize = bufferSizeInBytes(minBuffer)
 

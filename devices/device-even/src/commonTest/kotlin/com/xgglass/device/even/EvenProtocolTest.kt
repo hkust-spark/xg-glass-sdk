@@ -138,28 +138,27 @@ class EvenTextProtocolTest {
     }
 
     @Test
-    fun matchesOfficialPageCountMath() {
-        assertEquals(0, EvenTextProtocol.totalPages(0))
-        assertEquals(1, EvenTextProtocol.totalPages(1))
-        assertEquals(1, EvenTextProtocol.totalPages(5))
-        assertEquals(2, EvenTextProtocol.totalPages(6))
-        assertEquals(2, EvenTextProtocol.totalPages(10))
-        assertEquals(3, EvenTextProtocol.totalPages(11))
-    }
-
-    @Test
-    fun matchesOfficialCurrentPageMath() {
-        assertEquals(1, EvenTextProtocol.currentPageForLine(0))
-        assertEquals(2, EvenTextProtocol.currentPageForLine(1))
-        assertEquals(2, EvenTextProtocol.currentPageForLine(4))
-        assertEquals(2, EvenTextProtocol.currentPageForLine(5))
-        assertEquals(3, EvenTextProtocol.currentPageForLine(6))
-    }
-
-    @Test
     fun paginatesTextByFiveLines() {
         val pages = EvenTextProtocol.paginateText("1\n2\n3\n4\n5\n6")
         assertEquals(listOf("1\n2\n3\n4\n5", "6"), pages)
+    }
+
+    @Test
+    fun appendResendsOnlyFromThePageItContinues() {
+        val update = EvenTextProtocol.displayUpdate(shown = "1\n2\n3\n4\n5\n6", text = "a\n7\n8\n9\n10\n11", append = true)
+
+        assertEquals("1\n2\n3\n4\n5\n6a\n7\n8\n9\n10\n11", update.fullText)
+        assertEquals(listOf("6a\n7\n8\n9\n10", "11"), update.pages.map { it.text })
+        assertEquals(listOf(2, 3), update.pages.map { it.currentPage })
+        assertEquals(listOf(3, 3), update.pages.map { it.totalPages })
+    }
+
+    @Test
+    fun replaceSendsEveryPageAndForgetsOldText() {
+        val update = EvenTextProtocol.displayUpdate(shown = "old", text = "1\n2\n3\n4\n5\n6", append = false)
+
+        assertEquals("1\n2\n3\n4\n5\n6", update.fullText)
+        assertEquals(listOf(1, 2), update.pages.map { it.currentPage })
     }
 
     @Test
@@ -251,18 +250,16 @@ class EvenMicSequenceTrackerTest {
 class EvenStateEventsTest {
     @Test
     fun mapsSimpleTouchEventsToTapCounts() {
-        assertEquals(1, EvenStateEvents.tapCount(byteArrayOf(0xF5.toByte(), 0x01)))
-        assertEquals(2, EvenStateEvents.tapCount(byteArrayOf(0xF5.toByte(), 0x00)))
-        assertEquals(3, EvenStateEvents.tapCount(byteArrayOf(0xF5.toByte(), 0x04)))
-        assertEquals(3, EvenStateEvents.tapCount(byteArrayOf(0xF5.toByte(), 0x05)))
+        assertEquals(EvenStateEvent.Tap(1), EvenStateEvents.stateEvent(byteArrayOf(0xF5.toByte(), 0x01)))
+        assertEquals(EvenStateEvent.Tap(2), EvenStateEvents.stateEvent(byteArrayOf(0xF5.toByte(), 0x00)))
+        assertEquals(EvenStateEvent.Tap(3), EvenStateEvents.stateEvent(byteArrayOf(0xF5.toByte(), 0x04)))
+        assertEquals(EvenStateEvent.Tap(3), EvenStateEvents.stateEvent(byteArrayOf(0xF5.toByte(), 0x05)))
     }
 
     @Test
     fun ignoresNonTapStateEvents() {
-        assertNull(EvenStateEvents.tapCount(byteArrayOf(0xF5.toByte(), 0x17)))
-        assertNull(EvenStateEvents.tapCount(byteArrayOf(0xF5.toByte(), 0x18)))
-        assertNull(EvenStateEvents.tapCount(byteArrayOf(0x4E, 0x01)))
-        assertNull(EvenStateEvents.tapCount(byteArrayOf(0xF5.toByte())))
+        assertNull(EvenStateEvents.stateEvent(byteArrayOf(0x4E, 0x01)))
+        assertNull(EvenStateEvents.stateEvent(byteArrayOf(0xF5.toByte())))
     }
 
     @Test

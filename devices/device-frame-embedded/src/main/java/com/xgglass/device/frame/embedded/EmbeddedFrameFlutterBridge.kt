@@ -20,12 +20,16 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -55,25 +59,41 @@ class EmbeddedFrameFlutterBridge(
     )
     override val microphone: Flow<AudioChunk> = _mic
 
-    private val engine: FlutterEngine
-    private val channel: MethodChannel
+    /** A live Flutter runtime. [disconnect] destroys it and the next [connect] starts a new one. */
+    private class Runtime(val engine: FlutterEngine, val channel: MethodChannel)
 
-    init {
+    // Confined to the main thread, as Flutter requires.
+    private var runtime: Runtime? = null
+    private val pendingCalls = mutableSetOf<CancellableContinuation<*>>()
+
+    private fun startRuntime(): Runtime {
         val loader = FlutterInjector.instance().flutterLoader()
         if (!loader.initialized()) {
             loader.startInitialization(context)
         }
         loader.ensureInitializationComplete(context, null)
 
-        engine = FlutterEngine(context)
+        val engine = FlutterEngine(context)
         // register plugins (frame_ble depends on flutter_blue_plus, etc.)
         GeneratedPluginRegistrant.registerWith(engine)
 
         val entrypoint = DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "main")
         engine.dartExecutor.executeDartEntrypoint(entrypoint)
 
-        channel = MethodChannel(engine.dartExecutor.binaryMessenger, FrameFlutterChannelContract.METHOD_CHANNEL)
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, FrameFlutterChannelContract.METHOD_CHANNEL)
         channel.setMethodCallHandler(::onFlutterCall)
+        return Runtime(engine, channel)
+    }
+
+    /** A destroyed engine never answers, so calls that are still waiting have to be failed here. */
+    private fun stopRuntime() {
+        val stopped = runtime ?: return
+        runtime = null
+        val waiting = pendingCalls.toList()
+        pendingCalls.clear()
+        stopped.channel.setMethodCallHandler(null)
+        stopped.engine.destroy()
+        waiting.forEach { it.resumeWithException(GlassesError.NotConnected) }
     }
 
     private fun onFlutterCall(call: MethodCall, result: MethodChannel.Result) {
@@ -144,18 +164,18 @@ class EmbeddedFrameFlutterBridge(
 
     override suspend fun connect(): Result<Unit> {
         _state.value = FrameFlutterState.Connecting
+        withContext(Dispatchers.Main.immediate) {
+            if (runtime == null) runtime = startRuntime()
+        }
         return invoke<Boolean>(FrameFlutterChannelContract.Methods.CONNECT, null).map { Unit }
     }
 
     override suspend fun disconnect() {
         try {
-            stopMicrophone()
-        } catch (_: Exception) {}
-        try {
             invoke<Boolean>(FrameFlutterChannelContract.Methods.DISCONNECT, null)
         } finally {
             _state.value = FrameFlutterState.Disconnected
-            engine.destroy()
+            withContext(NonCancellable + Dispatchers.Main.immediate) { stopRuntime() }
         }
     }
 
@@ -221,22 +241,29 @@ class EmbeddedFrameFlutterBridge(
         return invoke<Boolean>(FrameFlutterChannelContract.Methods.STOP_MICROPHONE, null).map { Unit }
     }
 
-    private suspend fun <T> invoke(method: String, args: Any?): Result<T> {
-        return try {
+    private suspend fun <T> invoke(method: String, args: Any?): Result<T> = withContext(Dispatchers.Main.immediate) {
+        val channel = runtime?.channel ?: return@withContext Result.failure(GlassesError.NotConnected)
+        try {
             val out: T = suspendCancellableCoroutine { cont ->
+                pendingCalls += cont
+                // False if stopRuntime() has already failed this call.
+                fun finish(): Boolean = pendingCalls.remove(cont)
+
                 channel.invokeMethod(method, args, object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         // Method-channel results are dynamically typed; the caller owns T.
                         @Suppress("UNCHECKED_CAST")
-                        cont.resume(result as T)
+                        if (finish()) cont.resume(result as T)
                     }
 
                     override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-                        cont.resumeWithException(GlassesError.Transport("Flutter error($errorCode): ${errorMessage ?: ""}"))
+                        val error = GlassesError.Transport("Flutter error($errorCode): ${errorMessage ?: ""}")
+                        if (finish()) cont.resumeWithException(error)
                     }
 
                     override fun notImplemented() {
-                        cont.resumeWithException(GlassesError.Unsupported("Flutter method not implemented: $method"))
+                        val error = GlassesError.Unsupported("Flutter method not implemented: $method")
+                        if (finish()) cont.resumeWithException(error)
                     }
                 })
             }

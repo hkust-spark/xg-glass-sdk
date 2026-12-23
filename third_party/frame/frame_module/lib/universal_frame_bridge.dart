@@ -35,6 +35,12 @@ class UniversalFrameBridge {
   BrilliantDevice? _device;
   String _state = "disconnected";
 
+  /// Bumped by every connect and disconnect, so a connect that was overtaken can tell.
+  int _connectAttempt = 0;
+
+  /// The text on the glasses, which mode "append" continues.
+  String _shownText = "";
+
   bool _started = false;
 
   bool _micEnabled = false;
@@ -75,28 +81,41 @@ class UniversalFrameBridge {
   }
 
   Future<void> _connect() async {
+    final attempt = ++_connectAttempt;
     _setState("connecting");
     _emitLog("Frame: requesting BLE permission...");
     await BrilliantBluetooth.requestPermission();
 
     _emitLog("Frame: scanning...");
     final scanned = await BrilliantBluetooth.scan().first;
+    _checkStillConnecting(attempt);
 
     _emitLog("Frame: connecting...");
-    _device = await BrilliantBluetooth.connect(scanned);
+    final dev = await BrilliantBluetooth.connect(scanned);
+    if (attempt != _connectAttempt) await dev.disconnect();
+    _checkStillConnecting(attempt);
+    _device = dev;
 
     _emitLog("Frame: connected, sending break...");
-    await _device!.sendBreakSignal();
+    await dev.sendBreakSignal();
+    _checkStillConnecting(attempt);
 
     _wireLogsAndTap();
     _wireAudio();
 
     _emitLog("Frame: uploading Lua libs + app...");
     await _uploadLuaAndStartApp();
+    _checkStillConnecting(attempt);
 
     _setState("connected");
     _watchLink();
     _emitLog("Frame: ready");
+  }
+
+  void _checkStillConnecting(int attempt) {
+    if (attempt != _connectAttempt) {
+      throw PlatformException(code: "cancelled", message: "Frame connect was cancelled by disconnect");
+    }
   }
 
   /// Reports a dropped link, so the host does not keep showing the glasses as connected.
@@ -115,6 +134,8 @@ class UniversalFrameBridge {
 
   Future<void> _disconnect() async {
     // Take everything over before the first await: the host may call connect() again meanwhile.
+    _connectAttempt++;
+    _shownText = "";
     final dev = _device;
     final subs = [_linkSubs, _stringSubs, _tapSubs, _audioSubs];
     _device = null;
@@ -252,15 +273,21 @@ class UniversalFrameBridge {
     final bool force = (args?["force"] as bool?) ?? false;
     final String mode = (args?["mode"] as String?) ?? "replace";
 
-    // We implement APPEND semantics in Dart so the frameside renderer can stay simple.
-    if (mode == "append") {
-      // naive append: ask the caller to send full text if they want better behavior.
-      // (Host SDK already supports append at its level; keep here minimal.)
-    }
+    if (mode == "append" && text.isEmpty) return;
+
+    // The renderer on the glasses always redraws the whole screen, so append on this side.
+    final previous = _shownText;
+    final shown = mode == "append" ? previous + text : text;
+    _shownText = shown;
 
     // Pack plain text message.
-    final msg = TxPlainText(text: text, x: 1, y: 1, paletteOffset: 1, spacing: 4);
-    await dev.sendMessage(_msgPlainText, msg.pack());
+    final msg = TxPlainText(text: shown, x: 1, y: 1, paletteOffset: 1, spacing: 4);
+    try {
+      await dev.sendMessage(_msgPlainText, msg.pack());
+    } catch (_) {
+      if (_shownText == shown) _shownText = previous;
+      rethrow;
+    }
 
     if (force) {
       // no-op for Frame; the app loop will apply immediately.

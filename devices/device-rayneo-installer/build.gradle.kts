@@ -12,4 +12,7 @@ dependencies {
 
     // ADB-over-TCP client library (talks to adbd:5555 directly)
     api(libs.adblib)
+
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit")
+    testImplementation(libs.junit4)
 }
