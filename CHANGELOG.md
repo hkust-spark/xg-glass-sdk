@@ -20,9 +20,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   with Meta had stopped building. No GitHub token is needed any more. Generated
   all-device apps now always include Meta and use minSdk 29; apps created with
   `--devices` use minSdk 29 only when Meta is selected.
-- **Breaking (next minor release):** Meta DAT is now 0.9.0 on Android and iOS.
+- **Breaking (next minor release):** Meta DAT is now 1.2.0 on Android and iOS.
   The Swift Package and iOS sample now require iOS 17.2. Camera access uses DAT's
   camera capability and its lifetime controls; applications must use DAT App Model.
+  `xgglass-device-meta` is now built for JVM 11, as Meta's own library is.
 - Upgraded Rokid CXR-M from 1.0.4 to 1.2.2, including the new audio/callback APIs
   and 16 KB-aligned vendor native libraries. Real-glasses validation remains required.
 - Updated CameraX to 1.6.2, AppCompat to 1.8.0, Tink Android to 1.23.0, and MockK
@@ -45,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `xg-glass run --sim` no longer leaves the project in simulator mode. If an older CLI
   already did, set `XG_SIMULATOR` back to `"false"` in `app/build.gradle.kts`.
 - Changing the app entry class now also updates the generated RayNeo glasses app.
+- `MetaMockDeviceRig.enable()` works in apps that have not configured Meta DAT themselves.
 - Fixed Swift `DeviceCapabilities` construction/copy calls in the Meta adapter and
   iOS sample after the video/image/battery capabilities were added in 0.3.0.
 - Fixed Rokid stale connection state after link loss, callbacks from obsolete

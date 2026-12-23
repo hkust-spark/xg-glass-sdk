@@ -104,15 +104,15 @@ dependencies {
 }
 ```
 
-The published `0.3.0` adapter uses DAT `0.8.0`. The DAT `0.9.0` migration is in
+The published `0.3.0` adapter uses DAT `0.8.0`. The upgrade to DAT `1.2.0` is in
 the unreleased source branch; see the [migration notes](./docs/sdk-maintenance-2026-09.md)
 before testing it from a local checkout.
 
 #### iOS (Swift Package)
 
-The Swift Package is hosted from this repository and requires iOS 17.2+. It publishes `XgGlass` for the core API plus Simulator/Omi adapters, and `XgGlassMeta` for the Meta adapter with Meta DAT 0.9.0.
+The Swift Package is hosted from this repository and requires iOS 17.2+. It publishes `XgGlass` for the core API plus Simulator/Omi adapters, and `XgGlassMeta` for the Meta adapter with Meta DAT 1.2.0.
 
-These requirements describe the unreleased source branch. Release `0.3.0` uses Meta DAT `0.8.0` and iOS 16; the DAT `0.9.0` migration and iOS 17.2 minimum will ship in the next minor release. See the [migration and validation notes](./docs/sdk-maintenance-2026-09.md).
+These requirements describe the unreleased source branch. Release `0.3.0` uses Meta DAT `0.8.0` and iOS 16; DAT `1.2.0` and the iOS 17.2 minimum will ship in the next minor release. See the [migration and validation notes](./docs/sdk-maintenance-2026-09.md).
 
 ```swift
 // Package.swift
