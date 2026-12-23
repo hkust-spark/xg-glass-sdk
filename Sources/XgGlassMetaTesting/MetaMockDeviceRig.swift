@@ -8,9 +8,10 @@ public enum MetaMockDeviceRig {
 
     @discardableResult
     public static func enable(cameraFeedURL: URL? = nil, capturedImageURL: URL? = nil) throws -> String {
+        // MockDeviceKit traps if it is enabled before DAT is configured.
+        try MetaDATRuntime.configureIfNeeded()
         let mockDeviceKit = MockDeviceKit.shared
         mockDeviceKit.enable()
-        try MetaDATRuntime.configureIfNeeded()
 
         let glasses = try existingMockGlasses(in: mockDeviceKit) ?? mockDeviceKit.pairGlasses(model: .rayBanMeta)
         glasses.powerOn()

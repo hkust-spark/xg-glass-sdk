@@ -2,13 +2,13 @@
 
 The package supports iOS 17.2 and newer.
 
-The unreleased source branch uses Meta DAT 0.9.0 and raises the minimum from
+The unreleased source branch uses Meta DAT 1.2.0 and raises the minimum from
 iOS 16 to 17.2. The published 0.3.0 release still uses DAT 0.8.0; these changes
-will ship in the next minor release. DAT 0.9 always enables the Device Access
+will ship in the next minor release. DAT 0.9 and later always enable the Device Access
 Toolkit App Model (DAM); `MWDAT.DAMEnabled` is ignored, so no opt-in key or
 additional registration call is needed for this migration. Existing application
 registration and permissions still apply. See the
-[vendor migration notes](https://github.com/facebook/meta-wearables-dat-ios/blob/0.9.0/CHANGELOG.md).
+[vendor migration notes](https://github.com/facebook/meta-wearables-dat-ios/blob/1.2.0/CHANGELOG.md).
 
 The root `Package.swift` publishes these iOS products:
 

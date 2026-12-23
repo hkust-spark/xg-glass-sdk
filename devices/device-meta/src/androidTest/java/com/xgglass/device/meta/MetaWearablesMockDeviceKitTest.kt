@@ -18,15 +18,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * MockDeviceKit smoke test for the Meta DAT 0.9 migration.
+ * MockDeviceKit smoke test for the Meta DAT session API.
  *
- * Validates the DAT 0.9 session lifecycle (initialize -> pair -> createSession -> start -> STARTED)
+ * Validates the session lifecycle (initialize -> pair -> createSession -> start -> STARTED)
  * end-to-end on a real Android runtime using a simulated device, without physical Meta glasses.
  *
- * NOTE: MockDeviceKit 0.9 only simulates camera-class devices (RAYBAN_META, *_OPTICS, OAKLEY_*,
- * META_GLASSES) and has no Meta Ray-Ban Display model or MockDisplayKit. The new display() output
- * path is therefore compile-verified only and still needs real Meta Ray-Ban Display hardware to
- * validate at runtime.
+ * The display() path is not covered here and still needs Meta Ray-Ban Display hardware.
  */
 @RunWith(AndroidJUnit4::class)
 class MetaWearablesMockDeviceKitTest {

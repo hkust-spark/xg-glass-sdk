@@ -222,7 +222,8 @@ final class MetaMockRuntimeTests: XCTestCase {
         let input = AVAssetWriterInput(
             mediaType: .video,
             outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.h264,
+                // MockCameraKit only reads H.265.
+                AVVideoCodecKey: AVVideoCodecType.hevc,
                 AVVideoWidthKey: width,
                 AVVideoHeightKey: height
             ]

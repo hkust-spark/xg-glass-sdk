@@ -218,6 +218,7 @@ public final class MetaGlassesClient: BaseGlassesClient {
         cleanupSession()
 
         let wearables = Wearables.shared
+        try await waitForRegistration(wearables)
         let selector: any DeviceSelector
         if let deviceIdentifier = wearables.devices.first {
             selector = SpecificDeviceSelector(device: deviceIdentifier)
@@ -256,6 +257,19 @@ public final class MetaGlassesClient: BaseGlassesClient {
         }
 
         emitLog(message: "Meta DAT session connected")
+    }
+
+    /// Since DAT 1.1, createSession throws notRegistered until the state is `.registered`, which may
+    /// lag behind configure(). This only waits: apps register through startRegistration(). If the
+    /// wait runs out, createSession reports the reason.
+    @MainActor
+    private func waitForRegistration(_ wearables: any WearablesInterface) async throws {
+        guard wearables.registrationState != .registered else { return }
+        emitLog(message: "Meta registration state: \(wearables.registrationState); waiting")
+        _ = try? await withMetaTimeout(timeoutMs: 3_000) {
+            for await state in wearables.registrationStateStream() where state == .registered { return }
+        }
+        try Task.checkCancellation()
     }
 
     @MainActor
