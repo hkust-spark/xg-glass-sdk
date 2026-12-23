@@ -25,9 +25,7 @@ dependencies {
     dokka(project(":device-simulator"))
     dokka(project(":device-omi"))
     dokka(project(":device-even"))
-    if (findProject(":device-meta") != null) {
-        dokka(project(":device-meta"))
-    }
+    dokka(project(":device-meta"))
 }
 
 allprojects {

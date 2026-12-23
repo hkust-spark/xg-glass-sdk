@@ -124,23 +124,7 @@ The PyPI CLI can build, install, and run inside an already-generated project tha
 
 ### Meta AI Glasses setup
 
-The Meta DAT Android artifacts are hosted on GitHub Packages, so configure a token before building. See the README's Meta opt-in section for the required Gradle repository and dependency snippet.
-
-```properties
-# ~/.gradle/gradle.properties
-github_token=ghp_xxxxxxxxxxxxx
-```
-
-or:
-
-```bash
-export GITHUB_TOKEN=ghp_xxxxxxxxxxxxx
-```
-
-Notes:
-
-- The token needs at least GitHub `read:packages` scope.
-- When Meta support is enabled, generated Android host apps automatically use `minSdk 29` to satisfy the DAT camera dependency.
+The Meta DAT Android artifacts are on Maven Central, so no token or extra repository is needed. Generated apps that include Meta (the default all-device setup, or `--devices meta`) use `minSdk 29`; other generated apps use `minSdk 28`.
 
 ### Run a single-file app
 

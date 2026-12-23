@@ -27,23 +27,7 @@ These will be replaced with actual values by `xg-glass init`.
 
 ### Meta AI Glasses note
 
-If you want to enable **Meta AI glasses** support in a generated app, configure the Meta DAT GitHub Packages token before building:
-
-```properties
-# ~/.gradle/gradle.properties
-github_token=ghp_xxxxxxxxxxxxx
-```
-
-or:
-
-```bash
-export GITHUB_TOKEN=ghp_xxxxxxxxxxxxx
-```
-
-Notes:
-
-- The token needs at least GitHub `read:packages` scope.
-- When Meta support is enabled, the template host app automatically uses `minSdk 29`.
+The Meta DAT SDK is on Maven Central, so no token is needed. Apps that include Meta use `minSdk 29`; other generated apps use `minSdk 28`.
 
 ### Rokid note (CXR-M v1.2.2)
 

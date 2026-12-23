@@ -116,7 +116,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # ubuntu-latest (26.04) has no Python 3.9 build; 24.04 still does.
+          - os: ubuntu-24.04
             python-version: "3.9"
             job-name: CLI / Python 3.9
           - os: ubuntu-latest
@@ -200,44 +201,22 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
-      - name: Check Meta package token
-        id: meta-token
-        env:
-          META_PACKAGES_TOKEN: ${{ secrets.META_PACKAGES_TOKEN }}
-        run: |
-          if [ -n "$META_PACKAGES_TOKEN" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Meta adapter was NOT validated: META_PACKAGES_TOKEN is unavailable for this run."
-            echo "Meta adapter compile was skipped because package credentials are unavailable." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Set up Java
-        if: steps.meta-token.outputs.available == 'true'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK
-        if: steps.meta-token.outputs.available == 'true'
         uses: android-actions/setup-android@v4
 
       - name: Set up Gradle
-        if: steps.meta-token.outputs.available == 'true'
         uses: gradle/actions/setup-gradle@v6
 
       - name: Disable generated Flutter Android module
-        if: steps.meta-token.outputs.available == 'true'
         run: rm -rf third_party/frame/frame_module/.android
 
       - name: Compile Meta adapter and mock-device tests
-        if: steps.meta-token.outputs.available == 'true'
-        env:
-          META_PACKAGES_TOKEN: ${{ secrets.META_PACKAGES_TOKEN }}
         run: |
-          # META_PACKAGES_TOKEN must be a GitHub PAT with read:packages for Meta's GitHub Packages;
-          # the default GITHUB_TOKEN cannot read facebook/* packages.
-          ./gradlew --console=plain -Pgithub_token="${META_PACKAGES_TOKEN}" \
+          ./gradlew --console=plain \
             :device-meta:compileDebugKotlin :device-meta:compileDebugAndroidTestKotlin

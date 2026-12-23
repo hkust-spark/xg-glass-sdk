@@ -80,7 +80,7 @@ dependencies {
 }
 ```
 
-Meta uses the published optional artifact `io.github.hkust-spark:xgglass-device-meta:0.2.0` and still needs Meta's GitHub Packages repository/token. Frame is different in 0.2.0: public Maven publishes `io.github.hkust-spark:xgglass-device-frame-flutter:0.2.0`, which is the bridge API, while the working embedded runtime is the source module `:device-frame-embedded` plus the app-hosted Flutter module.
+Meta uses the published optional artifact `io.github.hkust-spark:xgglass-device-meta:0.2.0`. Frame is different in 0.2.0: public Maven publishes `io.github.hkust-spark:xgglass-device-frame-flutter:0.2.0`, which is the bridge API, while the working embedded runtime is the source module `:device-frame-embedded` plus the app-hosted Flutter module.
 
 Each feature manifest declares on-demand delivery:
 
