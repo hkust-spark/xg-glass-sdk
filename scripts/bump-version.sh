@@ -67,6 +67,11 @@ def update_swiftpm(path: str) -> None:
 
 
 update_gradle_properties("gradle.properties")
+replace_required(
+    "README.md",
+    r"(SDK artifacts use group `io\.github\.hkust-spark`, version `)[^`]+(`)",
+    rf"\g<1>{version}\g<2>",
+)
 replace_required("tools/pyproject.toml", r'^version = "[^"]+"$', f'version = "{version}"')
 
 for path in [
@@ -75,6 +80,7 @@ for path in [
     "build-logic/src/main/kotlin/com/xgglass/buildlogic/rayneo/TemplateFiles.kt",
     "README.md",
     "docs/getting-started-android.md",
+    "docs/play-feature-delivery.md",
     "docs/releasing.md",
 ]:
     update_coordinates(path)

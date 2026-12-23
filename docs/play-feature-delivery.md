@@ -25,11 +25,11 @@ android {
 }
 
 dependencies {
-    implementation("io.github.hkust-spark:xgglass-core:0.2.0")
-    implementation("io.github.hkust-spark:xgglass-core-android:0.2.0")
-    implementation("io.github.hkust-spark:xgglass-app-contract:0.2.0")
-    implementation("io.github.hkust-spark:xgglass-device-even:0.2.0")
-    implementation("io.github.hkust-spark:xgglass-device-simulator:0.2.0")
+    implementation("io.github.hkust-spark:xgglass-core:0.3.0")
+    implementation("io.github.hkust-spark:xgglass-core-android:0.3.0")
+    implementation("io.github.hkust-spark:xgglass-app-contract:0.3.0")
+    implementation("io.github.hkust-spark:xgglass-device-even:0.3.0")
+    implementation("io.github.hkust-spark:xgglass-device-simulator:0.3.0")
     implementation("com.google.android.play:feature-delivery-ktx:2.1.0")
 }
 ```
@@ -49,7 +49,6 @@ Each feature applies the dynamic-feature plugin and depends on the base app plus
 // feature/meta/build.gradle.kts
 plugins {
     id("com.android.dynamic-feature")
-    kotlin("android")
 }
 
 android {
@@ -58,7 +57,7 @@ android {
 
 dependencies {
     implementation(project(":app"))
-    implementation("io.github.hkust-spark:xgglass-device-meta:0.2.0")
+    implementation("io.github.hkust-spark:xgglass-device-meta:0.3.0")
 }
 ```
 
@@ -66,7 +65,6 @@ dependencies {
 // feature/frame/build.gradle.kts
 plugins {
     id("com.android.dynamic-feature")
-    kotlin("android")
 }
 
 android {
@@ -75,12 +73,12 @@ android {
 
 dependencies {
     implementation(project(":app"))
-    implementation("io.github.hkust-spark:xgglass-device-frame-embedded:0.2.0")
-    // Not on public Maven in 0.2.0; resolves only through the SDK composite build in source/CLI flow.
+    implementation("io.github.hkust-spark:xgglass-device-frame-embedded:0.3.0")
+    // Not on public Maven; resolves only through the SDK composite build in source/CLI flow.
 }
 ```
 
-Meta uses the published optional artifact `io.github.hkust-spark:xgglass-device-meta:0.2.0`. Frame is different in 0.2.0: public Maven publishes `io.github.hkust-spark:xgglass-device-frame-flutter:0.2.0`, which is the bridge API, while the working embedded runtime is the source module `:device-frame-embedded` plus the app-hosted Flutter module.
+Meta uses the published optional artifact `io.github.hkust-spark:xgglass-device-meta:0.3.0`. Frame is different: public Maven publishes `io.github.hkust-spark:xgglass-device-frame-flutter:0.3.0`, which is the bridge API, while the working embedded runtime is the source module `:device-frame-embedded` plus the app-hosted Flutter module.
 
 Each feature manifest declares on-demand delivery:
 

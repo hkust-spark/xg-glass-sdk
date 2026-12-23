@@ -1,6 +1,6 @@
 # Your First App (Android, Maven)
 
-This quickstart builds a minimal Android app against the published Maven artifacts for xg.glass `0.2.1`. It uses the Android simulator client first, so you can test without physical glasses.
+This quickstart builds a minimal Android app against the published Maven artifacts. It uses the Android simulator client first, so you can test without physical glasses.
 
 Use Android Gradle Plugin `9.2.1`, Kotlin `2.4.0`, `compileSdk = 36`, and `minSdk = 28`.
 
@@ -126,6 +126,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.xgglass.core.CaptureOptions
 import com.xgglass.device.sim.SimulatorGlassesClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -158,7 +160,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        lifecycleScope.launch { client.disconnect() }
+        // Not lifecycleScope: it is cancelled here, before the disconnect could finish.
+        CoroutineScope(Dispatchers.Main).launch { client.disconnect() }
         super.onDestroy()
     }
 

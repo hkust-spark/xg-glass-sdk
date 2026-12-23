@@ -64,7 +64,7 @@ Use Maven Central for normal Android apps. SDK artifacts use group `io.github.hk
 
 New to the SDK? Follow [Your First App (Android)](./docs/getting-started-android.md).
 
-The main Android artifact is `xgglass-universal`. It includes Rokid, RayNeo, INMO Air3, Simulator, Omi, and the Frame bridge API. The SDK minSdk is 28; Meta support and the RayNeo glasses host require minSdk 29.
+The main Android artifact is `xgglass-universal`. It includes Rokid, RayNeo, INMO Air3, Even Realities G1, Simulator, Omi, and the Frame bridge API. The SDK minSdk is 28; Meta support and the RayNeo glasses host require minSdk 29.
 RayNeo support additionally requires the vendor AARs downloaded from RayNeo's developer docs; see [third_party/rayneo/aar/README.md](./third_party/rayneo/aar/README.md).
 
 Besides `google()` and `mavenCentral()`, one extra repository is required: Rokid support pulls `com.rokid.cxr:client-m` from Rokid's Maven repository. Published SDK artifacts other than Rokid's vendor dependency resolve from Maven Central alone.
@@ -183,11 +183,13 @@ Valid values are `rokid`, `rayneo`, `meta`, `frame`, `omi`, `even`, `inmo`, `sim
 If you don't have glasses right now, the simulator supports development and testing. In source/CLI workflows, add `--sim` and your computer camera or a video dataset can act as the glasses camera.
 
 ```bash
-xg-glass run --sdk /path/to/xg-glass-sdk --sim /path/to/MyEntry.kt
-xg-glass run --sdk /path/to/xg-glass-sdk --sim --devices simulator /path/to/MyEntry.kt
-xg-glass run --sdk /path/to/xg-glass-sdk --sim --local_video /path/to/video.mp4 /path/to/MyEntry.kt
-xg-glass run --sdk /path/to/xg-glass-sdk --sim --video_url <youtube-or-bilibili-url> /path/to/MyEntry.kt
+xg-glass run --sim /path/to/MyEntry.kt
+xg-glass run --sim --devices simulator /path/to/MyEntry.kt
+xg-glass run --sim --local_video /path/to/video.mp4 /path/to/MyEntry.kt
+xg-glass run --sim --video_url <youtube-or-bilibili-url> /path/to/MyEntry.kt
 ```
+
+The CLI downloads the matching SDK on first use. To build against your own checkout, add `--sdk /path/to/xg-glass-sdk`.
 
 In quick mode, `--devices` is available only when passing a `.kt` file; generated-project runs keep the device set fixed by `xg-glass init`.
 
@@ -220,7 +222,7 @@ Supported toolchains:
 
 - Android minSdk 28; minSdk 29 for Meta and the RayNeo glasses host.
 - Android compileSdk 36.
-- JDK 17+.
+- JDK 17 to 21.
 - Building from source needs Kotlin 2.4+ and Android Gradle Plugin 9.x.
 - iOS 17.2+ with Xcode 26.4+.
 - CLI Python 3.9+ on macOS/Linux.

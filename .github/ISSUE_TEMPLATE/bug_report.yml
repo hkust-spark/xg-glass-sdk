@@ -19,8 +19,8 @@ body:
     id: sdk-version
     attributes:
       label: SDK version
-      description: For example, 0.1.0 or a commit SHA.
-      placeholder: "0.1.0"
+      description: For example, 0.3.0 or a commit SHA.
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: dropdown
@@ -31,6 +31,8 @@ body:
         - Rokid
         - RayNeo x2
         - RayNeo X3 Pro
+        - INMO Air3
+        - Even Realities G1
         - Omi
         - Frame
         - Meta

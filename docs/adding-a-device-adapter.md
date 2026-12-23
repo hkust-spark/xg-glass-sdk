@@ -19,7 +19,7 @@ If the transport depends on Wi-Fi Direct, adb, USB host mode, or a closed licens
 Do not invent bytes. Every UUID, command byte, bit flag, packet size, and status code needs a source and a cross-check when possible. The Even adapter is the reference style:
 
 ```kotlin
-// Source: official Android constants; /tmp/even-ref/EvenDemoApp/android/.../BleManager.kt lines 35-37.
+// Source: official Android constants; EvenDemoApp/android/.../BleManager.kt lines 35-37.
 // Cross-check: iOS ServiceIdentifiers.swift lines 11-15 and docs/G1_BLE_CONNECTION.en.md lines 50-56.
 const val NORDIC_UART_SERVICE = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 ```
@@ -30,7 +30,7 @@ Use official demos first, then community notes as a second source. Keep pure fra
 
 Create the module under `devices/device-<name>/`. Use Kotlin Multiplatform when the same protocol should run on Android and iOS (`device-even`). Use a plain Android library when the adapter is Android-only (`device-omi`, `device-inmo-runtime`, `device-rokid`, `device-meta`).
 
-Device clients should extend `BaseGlassesClient` unless there is a behavior reason not to. The base owns `state`, `events`, and the connect mutex. Implement `doConnect()`, keep `disconnect()` idempotent, and call `resetCapabilities()` on disconnect or link loss when capabilities can change after connection.
+Device clients should extend `BaseGlassesClient` unless there is a behavior reason not to. The base owns `state`, `events`, and the connect mutex. Implement `doConnect()` and keep `disconnect()` idempotent. Start `disconnect()` with `abortConnect()`, which cancels a connect that is still running, and call `resetCapabilities()` on disconnect or link loss when capabilities can change after connection.
 
 Set `DeviceCapabilities` conservatively. If a feature is missing or unverified, return `GlassesError.Unsupported` with a specific message. Current examples:
 

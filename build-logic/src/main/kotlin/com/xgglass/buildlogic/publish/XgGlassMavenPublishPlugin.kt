@@ -117,7 +117,7 @@ class XgGlassMavenPublishPlugin : Plugin<Project> {
         "core" -> "Unified smart-glasses client API: camera capture, microphone, display, and audio playback (Kotlin Multiplatform)."
         "core-android" -> "Shared Android audio, microphone, and secure-storage helpers for xg.glass device adapters."
         "app-contract" -> "Host-app contract for xg.glass apps: UniversalAppEntry, commands, and app context (Kotlin Multiplatform)."
-        "universal" -> "One-dependency aggregate of the xg.glass API and the openly distributable device adapters (Rokid, RayNeo, Omi, Simulator, Frame bridge)."
+        "universal" -> "One-dependency aggregate of the xg.glass API and the openly distributable device adapters (Rokid, RayNeo, INMO Air3, Omi, Even Realities G1, Simulator, Frame bridge)."
         "device-rokid" -> "Rokid Glasses adapter for xg.glass."
         "device-rayneo-installer" -> "RayNeo phone-side installer and manager for the xg.glass glasses host."
         "device-rayneo-runtime" -> "RayNeo on-glasses runtime adapter for xg.glass."
