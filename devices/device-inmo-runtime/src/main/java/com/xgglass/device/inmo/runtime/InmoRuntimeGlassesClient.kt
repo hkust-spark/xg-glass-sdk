@@ -53,6 +53,7 @@ import com.xgglass.core.android.openAndroidMicrophone
 import com.xgglass.core.android.playEncodedViaMediaPlayer
 import com.xgglass.core.android.stopEncodedPlayback
 import com.xgglass.core.android.playPcmViaAudioTrack
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -62,6 +63,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.max
@@ -100,11 +102,10 @@ class InmoRuntimeGlassesClient(
     @Volatile private var activeMic: MicrophoneSession? = null
     @Volatile private var activeVideoSession: PushVideoStreamSession? = null
     @Volatile private var activeVideoFrameCache: InmoVideoFrameCaptureCache? = null
-    @Volatile private var activeVideoStream: InmoVideoStreamHandle? = null
     @Volatile private var activePlayer: MediaPlayer? = null
     @Volatile private var batteryReceiver: BroadcastReceiver? = null
     @Volatile private var lastBatteryPercent: Int? = null
-    private val videoStreamGate = InmoSingleVideoStreamGate()
+    private val videoStreamSlot = InmoVideoStreamSlot<PushVideoStreamSession, InmoVideoStreamHandle>()
 
     override val markConnectingOnConnect: Boolean = false
 
@@ -227,8 +228,9 @@ class InmoRuntimeGlassesClient(
                 )
             )
         }
-        if (!videoStreamGate.tryAcquire()) return Result.failure(GlassesError.Busy)
+        if (!videoStreamSlot.tryAcquire()) return Result.failure(GlassesError.Busy)
 
+        var startedSession: PushVideoStreamSession? = null
         return try {
             val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val cameraId = chooseCameraId(cameraManager)
@@ -253,6 +255,8 @@ class InmoRuntimeGlassesClient(
             )
             activeVideoFrameCache = frameCache
             activeVideoSession = session
+            videoStreamSlot.attachSession(session)
+            startedSession = session
             startRepeatingJpegVideoStream(
                 cameraManager = cameraManager,
                 cameraId = cameraId,
@@ -266,10 +270,10 @@ class InmoRuntimeGlassesClient(
             )
             Result.success(session)
         } catch (e: CancellationException) {
-            clearActiveVideoStream(session = null)
+            abandonVideoStreamStart(startedSession)
             throw e
         } catch (e: Exception) {
-            clearActiveVideoStream(session = null)
+            abandonVideoStreamStart(startedSession)
             Result.failure(
                 (e as? GlassesError)
                     ?: GlassesError.Transport("INMO startVideoStream failed: ${e.message ?: e::class.java.simpleName}", e)
@@ -552,19 +556,22 @@ class InmoRuntimeGlassesClient(
         val sequence = AtomicLong(0)
         val nextFrameAtMs = AtomicLong(0)
 
-        var device: CameraDevice? = null
-        var captureSession: CameraCaptureSession? = null
+        // cleanup() may run on another thread while the camera is still opening.
+        val device = AtomicReference<CameraDevice?>(null)
+        val captureSession = AtomicReference<CameraCaptureSession?>(null)
+        // Taking the continuation out of here is what grants the right to resume it.
+        val pendingStart = AtomicReference<CancellableContinuation<InmoVideoStreamHandle>?>(null)
 
         fun cleanup() {
             if (!stopped.compareAndSet(false, true)) return
             try {
-                captureSession?.stopRepeating()
+                captureSession.get()?.stopRepeating()
             } catch (_: Exception) {}
             try {
-                captureSession?.close()
+                captureSession.get()?.close()
             } catch (_: Exception) {}
             try {
-                device?.close()
+                device.get()?.close()
             } catch (_: Exception) {}
             try {
                 reader.close()
@@ -574,13 +581,27 @@ class InmoRuntimeGlassesClient(
             } catch (_: Exception) {}
         }
 
-        val handle = InmoVideoStreamHandle { cleanup() }
+        val handle = InmoVideoStreamHandle {
+            cleanup()
+            pendingStart.getAndSet(null)?.resumeWithException(GlassesError.NotConnected)
+        }
+        if (!videoStreamSlot.attachHandle(session, handle)) {
+            cleanup()
+            throw GlassesError.NotConnected
+        }
 
         return suspendCancellableCoroutine { cont ->
+            pendingStart.set(cont)
+            if (stopped.get()) {
+                pendingStart.getAndSet(null)?.resumeWithException(GlassesError.NotConnected)
+                return@suspendCancellableCoroutine
+            }
+
             fun fail(error: GlassesError) {
                 if (stopped.get()) return
-                if (cont.isActive) {
-                    cont.resumeWithException(error)
+                val pending = pendingStart.getAndSet(null)
+                if (pending != null) {
+                    pending.resumeWithException(error)
                     cleanup()
                 } else {
                     emitWarn("INMO video stream ended: ${error.message}")
@@ -590,7 +611,10 @@ class InmoRuntimeGlassesClient(
                 }
             }
 
-            cont.invokeOnCancellation { cleanup() }
+            cont.invokeOnCancellation {
+                pendingStart.set(null)
+                cleanup()
+            }
 
             reader.setOnImageAvailableListener({ r ->
                 val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -630,31 +654,29 @@ class InmoRuntimeGlassesClient(
 
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    // Store first: either cleanup() sees the camera, or this sees stopped.
+                    device.set(camera)
                     if (stopped.get()) {
                         camera.close()
                         return
                     }
-                    device = camera
                     @Suppress("DEPRECATION")
                     camera.createCaptureSession(
                         listOf(reader.surface),
                         object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(s: CameraCaptureSession) {
+                                captureSession.set(s)
                                 if (stopped.get()) {
                                     s.close()
                                     return
                                 }
-                                captureSession = s
                                 try {
                                     val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                                         addTarget(reader.surface)
                                         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                                     }
                                     s.setRepeatingRequest(req.build(), null, handler)
-                                    if (cont.isActive) {
-                                        activeVideoStream = handle
-                                        cont.resume(handle)
-                                    }
+                                    pendingStart.getAndSet(null)?.resume(handle)
                                 } catch (e: Exception) {
                                     fail(GlassesError.Transport("INMO video repeating request failed: ${e.message}", e))
                                 }
@@ -679,16 +701,18 @@ class InmoRuntimeGlassesClient(
         }
     }
 
-    private fun clearActiveVideoStream(session: PushVideoStreamSession?) {
-        if (session != null && activeVideoSession !== session) return
-        val stream = activeVideoStream
-        activeVideoStream = null
-        activeVideoSession = null
-        activeVideoFrameCache = null
-        try {
-            stream?.stop()
-        } catch (_: Exception) {}
-        videoStreamGate.release()
+    private fun clearActiveVideoStream(session: PushVideoStreamSession) {
+        videoStreamSlot.close(session) { stream ->
+            activeVideoSession = null
+            activeVideoFrameCache = null
+            try {
+                stream?.stop()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun abandonVideoStreamStart(session: PushVideoStreamSession?) {
+        if (session == null) videoStreamSlot.release() else clearActiveVideoStream(session)
     }
 
     private fun chooseCameraId(cameraManager: CameraManager): String? {

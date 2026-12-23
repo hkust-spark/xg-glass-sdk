@@ -36,17 +36,65 @@ class InmoVideoStreamPolicyTest {
     }
 
     @Test
-    fun singleStreamGateAllowsOnlyOneActiveStream() {
-        val gate = InmoSingleVideoStreamGate()
+    fun streamSlotAllowsOnlyOneActiveStream() {
+        val slot = InmoVideoStreamSlot<Any, Any>()
 
-        assertTrue(gate.tryAcquire())
-        assertTrue(gate.isActive())
-        assertFalse(gate.tryAcquire())
+        assertTrue(slot.tryAcquire())
+        assertTrue(slot.isActive())
+        assertFalse(slot.tryAcquire())
 
-        gate.release()
+        slot.release()
 
-        assertFalse(gate.isActive())
-        assertTrue(gate.tryAcquire())
+        assertFalse(slot.isActive())
+        assertTrue(slot.tryAcquire())
+    }
+
+    @Test
+    fun stoppingWhileTheCameraOpensReachesTheCamera() {
+        val slot = InmoVideoStreamSlot<Any, String>()
+        val session = Any()
+        val stopped = mutableListOf<String?>()
+        slot.tryAcquire()
+        slot.attachSession(session)
+        assertTrue(slot.attachHandle(session, "camera"))
+
+        slot.close(session) { stopped += it }
+        slot.close(session) { stopped += it }
+
+        assertEquals(listOf<String?>("camera"), stopped)
+        assertFalse(slot.isActive())
+    }
+
+    @Test
+    fun sessionStoppedBeforeTheCameraOpensDoesNotOpenIt() {
+        val slot = InmoVideoStreamSlot<Any, String>()
+        val session = Any()
+        slot.tryAcquire()
+        slot.attachSession(session)
+
+        slot.close(session) { }
+
+        assertFalse(slot.attachHandle(session, "camera"))
+        assertFalse(slot.isActive())
+    }
+
+    @Test
+    fun lateStopOfAnOldSessionKeepsTheNewStream() {
+        val slot = InmoVideoStreamSlot<Any, String>()
+        val old = Any()
+        val new = Any()
+        val stopped = mutableListOf<String?>()
+        slot.tryAcquire()
+        slot.attachSession(old)
+        slot.close(old) { }
+        slot.tryAcquire()
+        slot.attachSession(new)
+        slot.attachHandle(new, "new camera")
+
+        slot.close(old) { stopped += it }
+
+        assertTrue(stopped.isEmpty())
+        assertTrue(slot.isActive())
     }
 
     @Test
