@@ -162,9 +162,15 @@ class XgGlassRayneoAppPlugin : Plugin<Project> {
         }
 
         if (manifestFile.exists()) {
-            val updated = manifestFile.readText()
-                .replace("__XG_APP_ENTRY_CLASS__", appEntryClass)
-            manifestFile.writeText(updated)
+            // Match the attribute rather than the placeholder, which is gone after the first build:
+            // the entry class can still change later.
+            val current = manifestFile.readText()
+            val updated = ENTRY_CLASS_VALUE.replace(current) { it.groupValues[1] + appEntryClass + it.groupValues[2] }
+            if (updated != current) manifestFile.writeText(updated)
         }
+    }
+
+    private companion object {
+        val ENTRY_CLASS_VALUE = Regex("(android:name=\"com\\.xgglass\\.app_entry_class\"\\s+android:value=\")[^\"]*(\")")
     }
 }

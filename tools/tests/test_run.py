@@ -71,6 +71,83 @@ def test_generated_project_run_sim_wires_local_video_before_build_and_pushes_aft
     ]
 
 
+def _write_app_gradle(project: Path) -> Path:
+    app_gradle = project / "app" / "build.gradle.kts"
+    app_gradle.parent.mkdir(parents=True)
+    app_gradle.write_text(
+        """android {
+    defaultConfig {
+        buildConfigField("boolean", "XG_SIMULATOR", "false")
+        buildConfigField("String", "XG_SIM_VIDEO_PATH", "\\"\\"")
+    }
+    splits {
+        abi {
+            include("arm64-v8a", "armeabi-v7a")
+        }
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    return app_gradle
+
+
+def _stub_sim_run(monkeypatch, *, video: Path | None = None) -> None:
+    monkeypatch.setattr(commands, "_resolve_sim_video", lambda _args: video)
+    monkeypatch.setattr(commands, "_ensure_emulator_running", lambda serial=None: None)
+    monkeypatch.setattr(commands, "_push_video_to_device", lambda path, serial=None: None)
+    monkeypatch.setattr(commands, "cmd_install", lambda _args: None)
+    monkeypatch.setattr(commands, "_run_project", lambda _args: 0)
+
+
+def test_run_sim_leaves_the_project_ready_for_real_glasses(monkeypatch, tmp_path) -> None:
+    app_gradle = _write_app_gradle(tmp_path)
+    original = app_gradle.read_text(encoding="utf-8")
+    built = []
+    _stub_sim_run(monkeypatch, video=tmp_path / "clip.mp4")
+    monkeypatch.setattr(commands, "cmd_build", lambda _args: built.append(app_gradle.read_text(encoding="utf-8")))
+
+    assert commands.cmd_run(_run_args(tmp_path, sim=True)) == 0
+
+    assert '"XG_SIMULATOR", "true"' in built[0]
+    assert "x86_64" in built[0]
+    assert _DEVICE_VIDEO_PATH in built[0]
+    assert app_gradle.read_text(encoding="utf-8") == original
+
+
+def test_run_sim_restores_settings_after_a_failed_build(monkeypatch, tmp_path) -> None:
+    app_gradle = _write_app_gradle(tmp_path)
+    original = app_gradle.read_text(encoding="utf-8")
+    _stub_sim_run(monkeypatch)
+
+    def fail_build(_args):
+        raise RuntimeError("build failed")
+
+    monkeypatch.setattr(commands, "cmd_build", fail_build)
+
+    with pytest.raises(RuntimeError, match="build failed"):
+        commands.cmd_run(_run_args(tmp_path, sim=True))
+
+    assert app_gradle.read_text(encoding="utf-8") == original
+
+
+def test_run_sim_keeps_edits_made_during_the_build(monkeypatch, tmp_path) -> None:
+    app_gradle = _write_app_gradle(tmp_path)
+    _stub_sim_run(monkeypatch)
+
+    def edit_during_build(_args):
+        app_gradle.write_text(app_gradle.read_text(encoding="utf-8") + "// my edit\n", encoding="utf-8")
+
+    monkeypatch.setattr(commands, "cmd_build", edit_during_build)
+
+    assert commands.cmd_run(_run_args(tmp_path, sim=True)) == 0
+
+    result = app_gradle.read_text(encoding="utf-8")
+    assert result.endswith("// my edit\n")
+    assert '"XG_SIMULATOR", "false"' in result
+    assert "x86_64" not in result
+
+
 def test_generated_project_run_without_sim_keeps_launch_only(monkeypatch, tmp_path) -> None:
     calls = []
     args = _run_args(tmp_path, sim=False)

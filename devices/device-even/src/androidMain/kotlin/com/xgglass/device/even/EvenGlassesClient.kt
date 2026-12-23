@@ -209,8 +209,9 @@ class EvenGlassesClient(
     override suspend fun disconnect() {
         val disconnectCancellation = CancellationException("Even G1 connect cancelled by disconnect")
         try {
-            microphoneSession?.stop()
-            stopMicrophoneOnRight()
+            val current = microphoneSession
+            current?.stop()
+            stopMicrophoneOnRight(current)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -288,8 +289,9 @@ class EvenGlassesClient(
 
         val right = rightArm ?: return Result.failure(GlassesError.NotConnected)
         return try {
-            microphoneSession?.stop()
-            stopMicrophoneOnRight()
+            val previous = microphoneSession
+            previous?.stop()
+            stopMicrophoneOnRight(previous)
             synchronized(micSequenceLock) {
                 micSequenceTracker.reset()
             }
@@ -304,7 +306,7 @@ class EvenGlassesClient(
                 onStop = {
                     scope.launch {
                         if (microphoneSession === session) {
-                            stopMicrophoneOnRight()
+                            stopMicrophoneOnRight(session)
                         }
                     }
                 },
@@ -331,10 +333,15 @@ class EvenGlassesClient(
         }
     }
 
-    private suspend fun stopMicrophoneOnRight() {
+    /**
+     * Turns the microphone off for [owner]. Does nothing if another session has taken over since:
+     * a queued stop for the old session must not silence the new one.
+     */
+    private suspend fun stopMicrophoneOnRight(owner: PushMicrophoneSession?) {
         val right = rightArm ?: return
         try {
             commandMutex.withLock {
+                if (microphoneSession !== owner) return
                 right.request(EvenMicProtocol.controlFrame(enable = false))
             }
         } catch (ce: CancellationException) {
@@ -342,7 +349,7 @@ class EvenGlassesClient(
         } catch (e: Exception) {
             emitWarn("Even G1: microphone disable failed: ${e.message}")
         } finally {
-            microphoneSession = null
+            if (microphoneSession === owner) microphoneSession = null
         }
     }
 

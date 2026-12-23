@@ -77,6 +77,7 @@ public final class MetaGlassesClient: BaseGlassesClient {
     private var isStartingMicrophone = false
 
     private var sessionErrorTask: Task<Void, Never>?
+    private var sessionStateTask: Task<Void, Never>?
     private let photoCapture = MetaPhotoCaptureCoordinator()
 
     public init() {
@@ -108,6 +109,7 @@ public final class MetaGlassesClient: BaseGlassesClient {
         activeMicCapture = nil
         activeMic = nil
         sessionErrorTask?.cancel()
+        sessionStateTask?.cancel()
         camera?.stop()
         displayCapability?.stop()
         deviceSession?.stop()
@@ -242,7 +244,31 @@ public final class MetaGlassesClient: BaseGlassesClient {
             }
         }
 
+        // Reports link loss. Without this the state stays Connected and connect() does nothing.
+        sessionStateTask = Task { @MainActor [weak self] in
+            for await state in session.stateStream() where state == .stopped {
+                self?.handleSessionStopped(session)
+                return
+            }
+        }
+        if session.state == .stopped {
+            throw MetaAdapterFailure("Meta device session stopped while connecting")
+        }
+
         emitLog(message: "Meta DAT session connected")
+    }
+
+    @MainActor
+    private func handleSessionStopped(_ session: DeviceSession) {
+        guard deviceSession === session else { return }
+        emitWarn(message: "Meta: the glasses ended the session")
+        cleanupSession()
+        _state.setValue(ConnectionState.Disconnected.shared)
+    }
+
+    public override func publishConnectedState() -> Bool {
+        guard deviceSession != nil else { return false }
+        return super.publishConnectedState()
     }
 
     @MainActor
@@ -563,6 +589,8 @@ public final class MetaGlassesClient: BaseGlassesClient {
 
         sessionErrorTask?.cancel()
         sessionErrorTask = nil
+        sessionStateTask?.cancel()
+        sessionStateTask = nil
 
         photoCapture.cancel()
         camera?.stop()

@@ -30,6 +30,7 @@ class UniversalFrameBridge {
   StreamSubscription<String>? _stringSubs;
   StreamSubscription<int>? _tapSubs;
   StreamSubscription<List<int>>? _audioSubs;
+  StreamSubscription<Object?>? _linkSubs;
 
   BrilliantDevice? _device;
   String _state = "disconnected";
@@ -94,29 +95,47 @@ class UniversalFrameBridge {
     await _uploadLuaAndStartApp();
 
     _setState("connected");
+    _watchLink();
     _emitLog("Frame: ready");
   }
 
+  /// Reports a dropped link, so the host does not keep showing the glasses as connected.
+  ///
+  /// This listens to the Bluetooth device itself: BrilliantDevice.connectionState also starts an
+  /// automatic reconnect on Android, and connected glasses can no longer be found by a scan.
+  void _watchLink() {
+    final dev = _device!;
+    _linkSubs?.cancel();
+    _linkSubs = dev.device.connectionState.listen((state) {
+      if (state.name != "disconnected" || !identical(_device, dev)) return;
+      _emitWarn("Frame: connection lost");
+      unawaited(_disconnect());
+    });
+  }
+
   Future<void> _disconnect() async {
-    _setState("disconnected");
-    await _stringSubs?.cancel();
-    await _tapSubs?.cancel();
-    await _audioSubs?.cancel();
+    // Take everything over before the first await: the host may call connect() again meanwhile.
+    final dev = _device;
+    final subs = [_linkSubs, _stringSubs, _tapSubs, _audioSubs];
+    _device = null;
+    _linkSubs = null;
     _stringSubs = null;
     _tapSubs = null;
     _audioSubs = null;
-
-    try {
-      await _device?.sendBreakSignal();
-    } catch (_) {}
-    try {
-      await _device?.disconnect();
-    } catch (_) {}
-    _device = null;
-
     _micEnabled = false;
     _micStopping = false;
     _micFormat = null;
+    _setState("disconnected");
+
+    for (final sub in subs) {
+      await sub?.cancel();
+    }
+    try {
+      await dev?.sendBreakSignal();
+    } catch (_) {}
+    try {
+      await dev?.disconnect();
+    } catch (_) {}
   }
 
   void _wireLogsAndTap() {

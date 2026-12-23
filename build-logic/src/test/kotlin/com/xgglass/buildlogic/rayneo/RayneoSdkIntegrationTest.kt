@@ -77,6 +77,27 @@ class RayneoSdkIntegrationTest {
         assertTrue(run(project, fail = true).output.contains("must use the lowercase .aar extension"))
     }
 
+    @Test
+    fun changingTheEntryClassUpdatesTheGeneratedHost() {
+        val project = fixture()
+        File(project, "vendor/MercuryAndroidSDK-0.2.6.aar").writeText("SDK fixture")
+        File(project, "vendor/RayNeoIPCSDK-0.1.0.aar").writeText("IPC fixture")
+        expectAars(project, "MercuryAndroidSDK-0.2.6.aar", "RayNeoIPCSDK-0.1.0.aar")
+        val manifest = File(project, "xgglass_rayneo_glass_host/src/main/AndroidManifest.xml")
+        manifest.parentFile.mkdirs()
+        manifest.writeText(RayneoHostTemplate.files().single { it.relativePath.endsWith("/AndroidManifest.xml") }.content)
+
+        run(project)
+        assertTrue(manifest.readText().contains("android:value=\"fixture.Entry\""))
+
+        val app = File(project, "app/build.gradle.kts")
+        app.writeText(app.readText().replace("fixture.Entry", "fixture.RenamedEntry"))
+        run(project)
+
+        assertTrue(manifest.readText().contains("android:value=\"fixture.RenamedEntry\""))
+        assertFalse(manifest.readText().contains("fixture.Entry\""))
+    }
+
     private fun fixture(): File {
         val project = temporaryFolder.newFolder()
         File(project, "vendor").mkdirs()

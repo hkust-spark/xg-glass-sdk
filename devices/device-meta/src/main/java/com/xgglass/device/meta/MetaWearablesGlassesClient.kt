@@ -66,13 +66,17 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -116,6 +120,10 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
     @Volatile private var activeMic: MicrophoneSession? = null
     @Volatile private var activePlayer: MediaPlayer? = null
 
+    private val sessionLock = Any()
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile private var sessionWatch: Job? = null
+
     private val displayLock = Mutex()
     private val captureLock = Mutex()
 
@@ -133,6 +141,7 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
             awaitSessionStarted(session)
             val deviceId = awaitActiveDevice()
             applyConnectedDeviceInfo(deviceId)
+            watchSession(session)
             emitLog("Meta: connected to device $deviceId")
         } catch (ce: CancellationException) {
             activeSession = null
@@ -145,15 +154,39 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
         }
     }
 
+    /** Reports link loss. Without this the state stays Connected and connect() does nothing. */
+    private fun watchSession(session: DeviceSession) {
+        sessionWatch?.cancel()
+        sessionWatch = sessionScope.launch {
+            session.state.first { it == DeviceSessionState.STOPPED }
+            val owned = synchronized(sessionLock) {
+                (activeSession === session).also { if (it) activeSession = null }
+            }
+            if (!owned) return@launch
+            emitWarn("Meta: the glasses ended the session")
+            detachDisplayQuietly(session)
+            stopActiveStreamQuietly()
+            releaseAudio()
+            resetCapabilities()
+            synchronized(sessionLock) {
+                if (activeSession == null) _state.value = ConnectionState.Disconnected
+            }
+        }
+    }
+
+    override fun publishConnectedState(): Boolean = synchronized(sessionLock) {
+        if (activeSession == null) false else super.publishConnectedState()
+    }
+
     override fun mapConnectError(error: Exception): GlassesError {
         return (error as? GlassesError) ?: GlassesError.Transport("Meta connect failed: ${error.message}", error)
     }
 
     override suspend fun disconnect() {
-        val session = activeSession
+        sessionWatch?.cancel()
+        val session = synchronized(sessionLock) { activeSession.also { activeSession = null } }
         detachDisplayQuietly(session)
         stopActiveStreamQuietly()
-        activeSession = null
         try {
             session?.stop()
         } catch (ce: CancellationException) {
@@ -161,13 +194,17 @@ class MetaWearablesGlassesClient @JvmOverloads constructor(
         } catch (_: Exception) {
             // Best-effort disconnect.
         }
+        releaseAudio()
+        resetCapabilities()
+        _state.value = ConnectionState.Disconnected
+    }
+
+    private suspend fun releaseAudio() {
         try { activeMic?.stop() } catch (_: Exception) {}
         activeMic = null
         stopEncodedPlayback(activePlayer)
         activePlayer = null
         forceClearAudioRoute()
-        resetCapabilities()
-        _state.value = ConnectionState.Disconnected
     }
 
     override suspend fun capturePhoto(options: CaptureOptions): Result<CapturedImage> {
