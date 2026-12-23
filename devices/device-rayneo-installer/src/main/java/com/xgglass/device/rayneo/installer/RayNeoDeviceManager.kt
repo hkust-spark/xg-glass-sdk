@@ -13,12 +13,16 @@ import com.xgglass.core.GlassesError
 import com.xgglass.core.GlassesEvent
 import com.xgglass.core.GlassesModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,6 +36,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 /**
@@ -223,8 +228,8 @@ sealed interface RayNeoApkSource {
  * - Push APK to /data/local/tmp via sync:
  * - Install via `pm install -r`, then delete the pushed copy
  *
- * adblib blocks its caller. [runInterruptible] interrupts it on cancellation, and the socket read
- * timeout ends it when the glasses go silent, for example because Wi-Fi dropped.
+ * adblib blocks its caller, so [withConnection] ends it on cancellation, and the socket read timeout
+ * ends it when the glasses go silent, for example because Wi-Fi dropped.
  */
 internal class AdbRemoteInstaller(
     private val keyDir: File,
@@ -242,26 +247,24 @@ internal class AdbRemoteInstaller(
         totalBytes: Long?,
         remoteDir: String,
         preferredRemoteFileName: String?,
-    ): String = runInterruptible(Dispatchers.IO) {
-        connect(host).use { connection ->
-            val fileName = buildRemoteApkFileName(preferredRemoteFileName)
-            val remotePath = remoteDir.trimEnd('/') + "/" + fileName
+    ): String = withConnection(host) { connection ->
+        val fileName = buildRemoteApkFileName(preferredRemoteFileName)
+        val remotePath = remoteDir.trimEnd('/') + "/" + fileName
 
-            log("Push APK -> $remotePath")
-            SyncProtocol.push(
-                connection = connection,
-                remotePath = remotePath,
-                input = input,
-                totalBytes = totalBytes,
-                log = log,
-            )
+        log("Push APK -> $remotePath")
+        SyncProtocol.push(
+            connection = connection,
+            remotePath = remotePath,
+            input = input,
+            totalBytes = totalBytes,
+            log = log,
+        )
 
-            log("Install: pm install -r $remotePath")
-            val output = ShellProtocol.run(connection, "pm install -r ${shellQuote(remotePath)}", log).trim()
-            // Best effort: the package manager has made its own copy by now.
-            runCatching { ShellProtocol.run(connection, "rm -f ${shellQuote(remotePath)}", log) }
-            output
-        }
+        log("Install: pm install -r $remotePath")
+        val output = ShellProtocol.run(connection, "pm install -r ${shellQuote(remotePath)}", log).trim()
+        // Best effort: the package manager has made its own copy by now.
+        runCatching { ShellProtocol.run(connection, "rm -f ${shellQuote(remotePath)}", log) }
+        output
     }
 
     suspend fun pushFile(
@@ -269,17 +272,35 @@ internal class AdbRemoteInstaller(
         remotePath: String,
         input: InputStream,
         totalBytes: Long?,
-    ): Unit = runInterruptible(Dispatchers.IO) {
-        connect(host).use { connection ->
-            log("Push file -> $remotePath")
-            SyncProtocol.push(
-                connection = connection,
-                remotePath = remotePath,
-                input = input,
-                totalBytes = totalBytes,
-                log = log,
-            )
-            log("File pushed OK")
+    ): Unit = withConnection(host) { connection ->
+        log("Push file -> $remotePath")
+        SyncProtocol.push(
+            connection = connection,
+            remotePath = remotePath,
+            input = input,
+            totalBytes = totalBytes,
+            log = log,
+        )
+        log("File pushed OK")
+    }
+
+    /**
+     * Run [block] on a connected ADB link. Cancellation interrupts adblib's waits and closes the
+     * socket, because connecting to and writing to a socket ignore interrupts.
+     */
+    private suspend fun <T> withConnection(host: String, block: (AdbConnection) -> T): T = coroutineScope {
+        val sockets = CopyOnWriteArrayList<Socket>()
+        val closeOnCancel = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                sockets.forEach { runCatching { it.close() } }
+            }
+        }
+        try {
+            runInterruptible(Dispatchers.IO) { connect(host, sockets).use(block) }
+        } finally {
+            closeOnCancel.cancel()
         }
     }
 
@@ -307,20 +328,25 @@ internal class AdbRemoteInstaller(
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
-    private fun connect(host: String): AdbConnection {
+    private fun connect(host: String, sockets: MutableList<Socket>): AdbConnection {
         val crypto = loadOrCreateKeys()
         return try {
-            open(host, crypto, askForAuthorization = false)
+            open(host, crypto, sockets, askForAuthorization = false)
         } catch (_: AdbAuthenticationFailedException) {
             // The glasses do not know our key yet. Only a new connection can offer it to them:
             // adblib gives up on this one, and an AdbConnection cannot be connected twice.
             log("Accept the ADB prompt on the glasses to continue.")
-            open(host, crypto, askForAuthorization = true)
+            open(host, crypto, sockets, askForAuthorization = true)
         }
     }
 
-    private fun open(host: String, crypto: AdbCrypto, askForAuthorization: Boolean): AdbConnection {
-        val socket = Socket()
+    private fun open(
+        host: String,
+        crypto: AdbCrypto,
+        sockets: MutableList<Socket>,
+        askForAuthorization: Boolean,
+    ): AdbConnection {
+        val socket = Socket().also(sockets::add)
         try {
             socket.connect(InetSocketAddress(host, port), connectTimeoutMs.toIntTimeout())
             socket.tcpNoDelay = true
@@ -499,6 +525,8 @@ private object ShellProtocol {
                     val text = bytes.toString(Charsets.UTF_8)
                     sb.append(text)
                     text.lines().filter { it.isNotBlank() }.forEach { log(it) }
+                } catch (e: InterruptedException) {
+                    throw e // cancelled, not the end of the output
                 } catch (_: Exception) {
                     break
                 }

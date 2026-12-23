@@ -1,8 +1,12 @@
 package com.xgglass.device.rayneo.installer
 
 import com.tananaev.adblib.AdbBase64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -21,7 +25,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AdbRemoteInstallerTest {
@@ -61,11 +64,14 @@ class AdbRemoteInstallerTest {
 
     @Test(timeout = 20_000)
     fun cancellationEndsAnInstallThatNeverAnswers() = runBlocking<Unit> {
-        val glasses = FakeAdbd(knowsPhone = true, answersInstall = false).also(servers::add)
+        val glasses = FakeAdbd(knowsPhone = true, goesSilentOnInstall = true).also(servers::add)
+        val installing = launch(Dispatchers.IO) { install(glasses) }
+        withContext(Dispatchers.IO) { glasses.installRequested.await() }
 
-        assertNull(withTimeoutOrNull(1_000) { install(glasses) })
+        withTimeout(5_000) { installing.cancelAndJoin() }
 
         assertTrue(glasses.disconnected.await(5, TimeUnit.SECONDS), "the socket must be closed")
+        assertEquals("pm install", glasses.services.last().removePrefix("shell:").take(10))
     }
 
     private suspend fun install(glasses: FakeAdbd, fileName: String? = null): String =
@@ -86,13 +92,15 @@ class AdbRemoteInstallerTest {
     /** The part of adbd's protocol that an install needs. */
     private class FakeAdbd(
         private val knowsPhone: Boolean,
-        private val answersInstall: Boolean = true,
+        private val goesSilentOnInstall: Boolean = false,
     ) : AutoCloseable {
         private val server = ServerSocket(0, 5, InetAddress.getLoopbackAddress())
         val port: Int = server.localPort
         val services: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val receivedFile = java.io.ByteArrayOutputStream()
+        val installRequested = CountDownLatch(1)
         val disconnected = CountDownLatch(1)
+        private var silent = false
 
         @Volatile
         var publicKeyOffered = false
@@ -125,6 +133,7 @@ class AdbRemoteInstallerTest {
                 val arg0 = fields.int
                 val arg1 = fields.int
                 val data = ByteArray(fields.int).also(input::readFully)
+                if (silent) continue
                 when (command) {
                     CNXN -> output.send(AUTH, AUTH_TOKEN, 0, ByteArray(20) { 7 })
                     AUTH -> when {
@@ -150,9 +159,14 @@ class AdbRemoteInstallerTest {
         private fun onOpen(output: OutputStream, clientId: Int, service: String) {
             services += service
             val id = services.size
+            // Network latency: adblib only starts waiting for this reply after it has sent the
+            // request, and misses a reply that is faster than that.
+            Thread.sleep(50)
             output.send(OKAY, id, clientId)
             if (service.startsWith("shell:pm install")) {
-                if (!answersInstall) return
+                silent = goesSilentOnInstall
+                installRequested.countDown()
+                if (silent) return
                 output.send(WRTE, id, clientId, "Success\n".toByteArray())
                 // The client reads the output only after it has seen it; give it time to do so.
                 Thread.sleep(200)
