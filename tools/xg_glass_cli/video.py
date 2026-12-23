@@ -5,16 +5,22 @@ import hashlib
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .constants import _XG_GLASS_HOME
 
 
+def _url_host_is(url: str, *domains: str) -> bool:
+    host = (urlparse(url if "://" in url else f"https://{url}").hostname or "").lower()
+    return any(host == d or host.endswith(f".{d}") for d in domains)
+
+
 def _is_youtube_url(url: str) -> bool:
-    return any(h in url for h in ("youtube.com", "youtu.be"))
+    return _url_host_is(url, "youtube.com", "youtu.be")
 
 
 def _is_bilibili_url(url: str) -> bool:
-    return "bilibili.com" in url or "b23.tv" in url
+    return _url_host_is(url, "bilibili.com", "b23.tv")
 
 
 def _find_yt_dlp() -> str:

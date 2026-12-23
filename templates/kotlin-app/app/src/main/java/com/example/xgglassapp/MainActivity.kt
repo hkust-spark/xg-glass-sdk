@@ -75,6 +75,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
 
+/** Outlives the Activity, so a disconnect started in onDestroy can finish. */
+private val teardownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
 class MainActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -296,6 +299,16 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         // Cancel SDK collectors/jobs so this Activity is not retained after destroy.
         scope.cancel()
+        // Release the glasses as well. After a rotation the new Activity starts without a client, and
+        // a link left open here would keep it from connecting again.
+        val oldClient = client
+        val oldManager = deviceManager
+        client = null
+        deviceManager = null
+        teardownScope.launch {
+            runCatching { oldClient?.disconnect() }
+            runCatching { oldManager?.close() }
+        }
         super.onDestroy()
     }
 

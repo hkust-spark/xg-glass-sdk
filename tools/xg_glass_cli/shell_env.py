@@ -116,6 +116,26 @@ def _profile_block_text(block_id: str, body: str) -> str:
     return "\n".join([start, body.rstrip(), end, ""])
 
 
+# Tool sections inside the managed "env" block, in the order they are written.
+_ENV_SECTION_HEADERS = ("# Java", "# Android SDK", "# Flutter")
+
+
+def _profile_block_sections(profile: Path, block_id: str) -> dict[str, list[str]]:
+    """Return the tool sections of an existing managed block, keyed by header line."""
+    if not _profile_block_exists(profile, block_id):
+        return {}
+    start, end = _profile_block_markers(block_id)
+    block = profile.read_text(encoding="utf-8", errors="ignore").split(start, 1)[1].split(end, 1)[0]
+    sections: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in block.splitlines():
+        if line in _ENV_SECTION_HEADERS:
+            current = sections.setdefault(line, [])
+        if current is not None:
+            current.append(line)
+    return {header: "\n".join(lines).rstrip().splitlines() + [""] for header, lines in sections.items()}
+
+
 def _upsert_profile_block(profile: Path, *, block_id: str, body: str) -> bool:
     """
     Idempotently upsert a marked block into a profile file. Returns True if modified.
@@ -158,7 +178,7 @@ def _persist_env_macos_zshrc(*, java_home: str | None, android_sdk: str | None, 
     managed_android = _homeify(raw_android) if raw_android else ""
     flutter_dir = _homeify(raw_flutter_dir) if raw_flutter_dir else ""
     has_exports = bool(managed_java or managed_android or flutter_dir)
-    if not has_exports and not _profile_block_exists(zshrc, "env"):
+    if not has_exports:
         print("  Shell profile setup not needed; existing environment is valid.")
         return
 
@@ -176,8 +196,9 @@ def _persist_env_macos_zshrc(*, java_home: str | None, android_sdk: str | None, 
         "",
     ]
 
+    sections = _profile_block_sections(zshrc, "env")
     if managed_java:
-        lines += [
+        sections["# Java"] = [
             "# Java",
             "xg_glass_java_home_valid() {",
             '  [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]] || return 1',
@@ -200,7 +221,7 @@ def _persist_env_macos_zshrc(*, java_home: str | None, android_sdk: str | None, 
         ]
 
     if managed_android:
-        lines += [
+        sections["# Android SDK"] = [
             "# Android SDK",
             "xg_glass_android_sdk_valid() {",
             '  [[ -n "${ANDROID_HOME:-}" && -d "${ANDROID_HOME}/platform-tools" ]] && return 0',
@@ -222,13 +243,17 @@ def _persist_env_macos_zshrc(*, java_home: str | None, android_sdk: str | None, 
         ]
 
     if flutter_dir:
-        lines += [
+        sections["# Flutter"] = [
             "# Flutter",
             'if [[ -z "$(command -v flutter 2>/dev/null)" ]]; then',
             f'  xg_glass_prepend_path "{flutter_dir}"',
             "fi",
             "",
         ]
+
+    # Tools that are already valid may be valid only because of this block, so keep their sections.
+    for header in _ENV_SECTION_HEADERS:
+        lines += sections.get(header, [])
 
     body = "\n".join(lines)
     modified = _upsert_profile_block(zshrc, block_id="env", body=body)
@@ -237,7 +262,7 @@ def _persist_env_macos_zshrc(*, java_home: str | None, android_sdk: str | None, 
         print("  Added/updated lines:")
         print(_profile_block_text("env", body).rstrip())
         print(f"  Restart your terminal (or run `source {zshrc}`) to apply.")
-    elif has_exports:
+    else:
         print(f"  Shell profile already up to date: {zshrc}")
 
 

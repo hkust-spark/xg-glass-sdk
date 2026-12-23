@@ -20,14 +20,15 @@ if (_localPropsFile.exists()) {
     _localPropsFile.inputStream().use { _localProps.load(it) }
 }
 val _sdkLocalProps = Properties()
-val _sdkLocalPropsFile = File(rootDir, "__XG_SDK_PATH__/local.properties")
+val _sdkLocalPropsFile = rootDir.resolve("__XG_SDK_PATH__/local.properties")
 if (_sdkLocalPropsFile.exists()) {
     _sdkLocalPropsFile.inputStream().use { _sdkLocalProps.load(it) }
 }
 fun _propOrEnv(key: String, envKey: String): String =
     (
-        _localProps.getProperty(key)
-            ?: _sdkLocalProps.getProperty(key)
+        // `xg-glass init` writes blank keys as placeholders; skip them so the env vars still work.
+        _localProps.getProperty(key)?.takeIf { it.isNotBlank() }
+            ?: _sdkLocalProps.getProperty(key)?.takeIf { it.isNotBlank() }
             ?: System.getenv(envKey)
             ?: ""
     ).trim()
@@ -95,7 +96,7 @@ xgRayneo {
     logicProjectPath.set(":xgglass_app_logic")
     // RayNeo/Mercury vendor AARs (used for temple gestures / navigation on glasses)
     // Replaced by xg-glass init: __XG_SDK_PATH__/third_party/rayneo/aar
-    mercuryAarDir.set(File(rootDir, "__XG_SDK_PATH__/third_party/rayneo/aar").absolutePath)
+    mercuryAarDir.set(rootDir.resolve("__XG_SDK_PATH__/third_party/rayneo/aar").absolutePath)
     // hostProjectPath defaults to :xgglass_rayneo_glass_host
     // assetApkName defaults to rayneo_glass_app.apk
     // variant defaults to debug
@@ -145,7 +146,7 @@ dependencies {
     // Shared developer logic module (implements UniversalAppEntry)
     implementation(project(":xgglass_app_logic"))
 
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.appcompat:appcompat:1.8.0")
+    implementation("androidx.core:core-ktx:1.18.0")
     implementation("com.google.android.material:material:1.12.0")
 }

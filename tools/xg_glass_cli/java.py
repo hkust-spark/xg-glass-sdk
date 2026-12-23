@@ -250,16 +250,18 @@ def _default_managed_jdk_major() -> int:
     - Must be >=17 (Android/AGP baseline).
     - Capped at _MAX_AGP_JDK_MAJOR (currently 21) because the project's AGP/Gradle
       toolchain may not yet support newer JDKs (e.g. JDK 25 causes "25.0.2" build errors).
-    - Override via env var: XG_JAVA_MAJOR=17|21|25|...  (the cap is skipped when overriding)
+    - Override via env var: XG_JAVA_MAJOR=17|21  (the cap still applies: the CLI rejects newer JDKs)
     """
     raw = os.environ.get("XG_JAVA_MAJOR", "").strip()
     if raw:
-        # Explicit override: trust the user, no upper cap.
         try:
-            v = int(raw)
-            return v if v >= 17 else 17
-        except Exception:
-            return 17
+            requested = int(raw)
+        except ValueError:
+            requested = 17
+        major = min(max(requested, 17), _MAX_AGP_JDK_MAJOR)
+        if str(major) != raw:
+            print(f"  XG_JAVA_MAJOR={raw} is not supported (use 17-{_MAX_AGP_JDK_MAJOR}); using JDK {major}.")
+        return major
 
     # Upper bound: highest JDK major known to work with current AGP / Gradle.
     # Bump this when libs.versions.toml upgrades AGP to a version that supports newer JDKs.
@@ -284,7 +286,7 @@ def _default_managed_jdk_major() -> int:
                 return mr
     except Exception:
         pass
-    return 21  # safe default: JDK 21 (LTS, well-supported by AGP 9.1.1)
+    return 21  # safe default: JDK 21 (LTS, well-supported by AGP 9.2.1)
 
 
 def _auto_download_jdk(major: int) -> str:
@@ -367,6 +369,8 @@ def _auto_download_jdk(major: int) -> str:
         print()  # newline after progress
         if expected_sha256:
             _verify_sha256(archive_path, expected_sha256)
+        else:
+            print("  WARNING: no published checksum for this download; skipping the integrity check.")
     except (urllib.error.HTTPError, urllib.error.URLError, OSError, RuntimeError) as exc:
         archive_path.unlink(missing_ok=True)
         hint = ""

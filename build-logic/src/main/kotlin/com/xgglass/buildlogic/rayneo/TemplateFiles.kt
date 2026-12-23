@@ -7,7 +7,7 @@ internal data class TemplateFile(
 
 internal object RayneoHostTemplate {
     // Bump this if you change any template content so the generator knows when to refresh.
-    const val TEMPLATE_VERSION = 28
+    const val TEMPLATE_VERSION = 29
 
     fun files(): List<TemplateFile> = listOf(
         TemplateFile(
@@ -51,8 +51,8 @@ internal object RayneoHostTemplate {
                 implementation(fileTree(mapOf("dir" to "build/xgglass/rayneo-libs", "include" to listOf("*.aar"))))
 
                 implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-                implementation("androidx.appcompat:appcompat:1.7.0")
-                implementation("androidx.core:core-ktx:1.17.0")
+                implementation("androidx.appcompat:appcompat:1.8.0")
+                implementation("androidx.core:core-ktx:1.18.0")
                 implementation("com.google.android.material:material:1.12.0")
 
                 // RayNeo glasses-side runtime client (Camera2 capture + display sink)

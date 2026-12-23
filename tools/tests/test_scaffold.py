@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from xg_glass_cli.config import XgConfig
 from xg_glass_cli.scaffold import (
     _apply_cfg_to_project,
@@ -88,7 +90,7 @@ def test_apply_cfg_to_project_updates_manifest_gradle_and_settings(tmp_path) -> 
     ).read_text(encoding="utf-8")
     app_gradle = (tmp_path / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     assert 'appEntryClass.set("com.example.Entry")' in app_gradle
-    assert 'mercuryAarDir.set(File(rootDir, "../sdk/third_party/rayneo/aar").absolutePath)' in app_gradle
+    assert 'mercuryAarDir.set(rootDir.resolve("../sdk/third_party/rayneo/aar").absolutePath)' in app_gradle
     settings = (tmp_path / "settings.gradle.kts").read_text(encoding="utf-8")
     assert 'includeBuild("../sdk/build-logic")' in settings
     assert 'includeBuild("../sdk")' in settings
@@ -117,3 +119,21 @@ def test_apply_simulator_build_settings_adds_x86_64_and_flag(tmp_path) -> None:
     app_gradle = (tmp_path / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     assert 'include("arm64-v8a", "armeabi-v7a", "x86_64")' in app_gradle
     assert 'buildConfigField("boolean", "XG_SIMULATOR", "true")' in app_gradle
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        'mercuryAarDir.set(File(rootDir, "../sdk/aar").absolutePath)',
+        'mercuryAarDir.set(rootDir.resolve("../sdk/aar").absolutePath)',
+    ],
+)
+def test_apply_cfg_to_project_keeps_absolute_rayneo_aar_dir(tmp_path, current) -> None:
+    _write(tmp_path / "app" / "build.gradle.kts", current + "\n")
+
+    _apply_cfg_to_project(tmp_path, XgConfig(sdk_path="../sdk", rayneo_mercury_aar_dir="/opt/aars"))
+
+    # File(rootDir, "/opt/aars") would point inside the project; resolve() keeps absolute paths.
+    assert (tmp_path / "app" / "build.gradle.kts").read_text(encoding="utf-8") == (
+        'mercuryAarDir.set(rootDir.resolve("/opt/aars").absolutePath)\n'
+    )

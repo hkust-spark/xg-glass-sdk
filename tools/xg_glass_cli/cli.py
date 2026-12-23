@@ -149,8 +149,8 @@ def _add_common_project_args(p: argparse.ArgumentParser) -> None:
         default=os.getcwd(),
         help="Android project root (default: current directory).",
     )
-    p.add_argument("--variant", default="debug", help="Build variant (default: debug).")
-    p.add_argument("--module", default="app", help="Android application module name (default: app).")
+    p.add_argument("--variant", help="Build variant (default: variant in xg-glass.yaml, else debug).")
+    p.add_argument("--module", help="Android application module name (default: module in xg-glass.yaml, else app).")
 
 
 def cmd_init(args: argparse.Namespace) -> int:
