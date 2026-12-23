@@ -38,6 +38,7 @@ def test_exports_survive_when_a_later_terminal_already_has_the_tools(shell) -> N
 
 def test_updating_one_tool_keeps_the_other_sections(shell) -> None:
     present, zshrc = shell
+    flutter_dir = Path("/flutter/bin")
     zshrc.write_text("alias ll='ls -l'\n", encoding="utf-8")
     _persist()
 
@@ -49,7 +50,7 @@ def test_updating_one_tool_keeps_the_other_sections(shell) -> None:
     assert 'export JAVA_HOME="/new-jdk"' in text
     assert "/jdk\"" not in text.replace("/new-jdk", "")
     assert 'export ANDROID_HOME="/sdk"' in text
-    assert 'xg_glass_prepend_path "/flutter/bin"' in text
+    assert f'xg_glass_prepend_path "{flutter_dir}"' in text  # backslashes on Windows CI
     assert text.count("# Java\n") == text.count("# Android SDK\n") == text.count("# Flutter\n") == 1
 
 
