@@ -32,6 +32,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Omi iOS ignored CoreBluetooth callbacks that arrived through a new Kotlin wrapper
+  object, which could stop it from connecting at all (regression in this unreleased version).
+- RayNeo and INMO no longer leave the camera running when the app disconnects while a
+  video stream is still starting.
+- Meta (Android and iOS) and Frame now report `Disconnected` when the glasses drop the
+  link, so `connect()` works again without calling `disconnect()` first.
+- PCM playback no longer blocks the calling thread, can be cancelled, and returns when
+  the clip ends instead of waiting for its full length a second time.
+- Restarting the Even G1 microphone no longer returns a session without audio.
+- Omi and Even G1 can find devices on Android 12+ in apps that depend on only that adapter.
+- `xg-glass run --sim` no longer leaves the project in simulator mode. If an older CLI
+  already did, set `XG_SIMULATOR` back to `"false"` in `app/build.gradle.kts`.
+- Changing the app entry class now also updates the generated RayNeo glasses app.
 - Fixed Swift `DeviceCapabilities` construction/copy calls in the Meta adapter and
   iOS sample after the video/image/battery capabilities were added in 0.3.0.
 - Fixed Rokid stale connection state after link loss, callbacks from obsolete
