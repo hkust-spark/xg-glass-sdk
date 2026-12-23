@@ -15,14 +15,14 @@ _MANAGED_ANDROID_SDK_DIR = _XG_GLASS_HOME / "android-sdk"
 
 # Highest JDK major version known to work with the project's AGP / Gradle toolchain.
 # Keep this conservative for the CLI's managed-JDK path; the repo verifies JDK 21
-# with AGP 9.1.1 / Gradle 9.3.1.
+# with AGP 9.2.1 / Gradle 9.6.1.
 _MAX_AGP_JDK_MAJOR = 21
 
 # Default Android SDK packages required for building.
 _ANDROID_SDK_PACKAGES = [
     "platform-tools",
-    "platforms;android-34",
-    "build-tools;34.0.0",
+    "platforms;android-36",
+    "build-tools;36.0.0",
 ]
 
 # Well-known path on the emulator/device where the CLI pushes the video file.

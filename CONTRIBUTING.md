@@ -26,9 +26,9 @@ Use the current checked-in toolchain:
 
 - Gradle wrapper: `9.6.1`.
 - Android Gradle Plugin: `9.2.1`.
-- Kotlin Gradle plugin: `2.4.0`.
+- Kotlin Gradle plugin: `2.4.21`.
 - Android compileSdk: `36`; minSdk: `28`, except Meta and the RayNeo glasses host require minSdk `29`.
-- JDK 17 or newer. The Android Studio bundled JBR is known to work.
+- JDK 17 to 21. The Android Studio bundled JBR is known to work.
 - Python 3.9+ for the CLI.
 - macOS plus Xcode 26.4+ for iOS/Kotlin and Swift Package work.
 

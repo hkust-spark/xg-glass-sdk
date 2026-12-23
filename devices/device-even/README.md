@@ -30,7 +30,7 @@ The microphone stream is LC3. The adapter does not decode it. Apps receive `Audi
 
 ## Protocol Sources
 
-- Official demo app: [even-realities/EvenDemoApp](https://github.com/even-realities/EvenDemoApp), local reference `/tmp/even-ref/EvenDemoApp` at commit `3899aac`.
-- Community protocol notes: [AGiXT/mobile Even Realities G1 BLE Protocol.txt](https://github.com/AGiXT/mobile/blob/main/Even%20Realities%20G1%20BLE%20Protocol.txt), local reference `/tmp/even-ref/g1-ble-protocol.txt`.
+- Official demo app: [even-realities/EvenDemoApp](https://github.com/even-realities/EvenDemoApp), local reference `EvenDemoApp` at commit `3899aac`.
+- Community protocol notes: [AGiXT/mobile Even Realities G1 BLE Protocol.txt](https://github.com/AGiXT/mobile/blob/main/Even%20Realities%20G1%20BLE%20Protocol.txt), local reference `g1-ble-protocol.txt`.
 
 Every byte and UUID constant in `EvenProtocol.kt` has a source-line citation back to those references.

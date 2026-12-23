@@ -129,7 +129,7 @@ class OmiPhotoAssemblerTest {
     }
 
     @Test
-    fun reportsDroppedChunkButKeepsBuffering() {
+    fun imageWithADroppedChunkIsReportedAsDamaged() {
         val assembler = OmiPhotoAssembler()
         assembler.addPacket(packet(id = 0, payload = byteArrayOf(0xFF.toByte(), 0xD8.toByte())))
         // Skip id 1 -> expected 1, got 2.
@@ -137,9 +137,11 @@ class OmiPhotoAssemblerTest {
         assertIs<OmiPhotoResult.DroppedChunk>(dropped)
         assertEquals(1, dropped.expected)
         assertEquals(2, dropped.got)
-        val result = assembler.addPacket(eof())
-        assertIs<OmiPhotoResult.Complete>(result)
-        assertContentEquals(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x33), result.jpegBytes)
+        assertIs<OmiPhotoResult.Damaged>(assembler.addPacket(eof()))
+
+        // The loss must not carry over to the next image.
+        assembler.addPacket(packet(id = 0, payload = byteArrayOf(0xFF.toByte(), 0xD8.toByte())))
+        assertIs<OmiPhotoResult.Complete>(assembler.addPacket(eof()))
     }
 
     @Test

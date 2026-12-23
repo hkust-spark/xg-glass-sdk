@@ -49,6 +49,7 @@ import com.xgglass.core.VideoFrame
 import com.xgglass.core.VideoFrameEncoding
 import com.xgglass.core.VideoStreamOptions
 import com.xgglass.core.VideoStreamSession
+import com.xgglass.core.android.PcmPlayback
 import com.xgglass.core.android.openAndroidMicrophone
 import com.xgglass.core.android.playEncodedViaMediaPlayer
 import com.xgglass.core.android.stopEncodedPlayback
@@ -103,6 +104,7 @@ class InmoRuntimeGlassesClient(
     @Volatile private var activeVideoSession: PushVideoStreamSession? = null
     @Volatile private var activeVideoFrameCache: InmoVideoFrameCaptureCache? = null
     @Volatile private var activePlayer: MediaPlayer? = null
+    private val pcmPlayback = PcmPlayback()
     @Volatile private var batteryReceiver: BroadcastReceiver? = null
     @Volatile private var lastBatteryPercent: Int? = null
     private val videoStreamSlot = InmoVideoStreamSlot<PushVideoStreamSession, InmoVideoStreamHandle>()
@@ -140,6 +142,7 @@ class InmoRuntimeGlassesClient(
         try { activeMic?.stop() } catch (_: Exception) {}
         activeMic = null
         stopEncodedPlayback(activePlayer)
+        pcmPlayback.stop()
         activePlayer = null
         _state.value = ConnectionState.Disconnected
     }
@@ -325,6 +328,7 @@ class InmoRuntimeGlassesClient(
         return try {
             if (options.interrupt) {
                 stopEncodedPlayback(activePlayer)
+                pcmPlayback.stop()
                 activePlayer = null
             }
             ensureMusicVolumeNotZero()
@@ -352,6 +356,7 @@ class InmoRuntimeGlassesClient(
             format = pcm,
             usageAttributes = AudioAttributes.USAGE_MEDIA,
             interrupt = false,
+            playback = pcmPlayback,
             legacyStreamType = AudioManager.STREAM_MUSIC,
             unsupportedOpusMessage = "INMO playAudio: OPUS PCM not supported",
             uninitializedMessage = "INMO AudioTrack not initialized",

@@ -27,7 +27,7 @@ import com.xgglass.core.PlayAudioOptions
 class AndroidXrGlassesClient(
     private val hostContext: Context,
     private val options: AndroidXrOptions = AndroidXrOptions(),
-) : BaseGlassesClient(initialCapabilities = options.assumedCapabilities) {
+) : BaseGlassesClient(initialCapabilities = options.assumedCapabilities ?: options.bridgedCapabilities()) {
 
     override val model: GlassesModel = GlassesModel.ANDROID_XR
 
@@ -191,15 +191,8 @@ class AndroidXrGlassesClient(
          * TODO(android-xr): replace this with the verified Jetpack Projected API once pinned.
          */
         val projectedContextProvider: (suspend (Context) -> Context?)? = null,
-        val assumedCapabilities: DeviceCapabilities = DeviceCapabilities(
-            canCapturePhoto = true,
-            canDisplayText = true,
-            canRecordAudio = true,
-            canPlayTts = false,
-            canPlayAudioBytes = true,
-            supportsTapEvents = false,
-            supportsStreamingTextUpdates = true,
-        ),
+        /** Overrides the reported capabilities. By default they follow the bridges that are provided. */
+        val assumedCapabilities: DeviceCapabilities? = null,
         /**
          * TODO(android-xr): replace with glasses camera capture from the projected context.
          */
@@ -216,5 +209,15 @@ class AndroidXrGlassesClient(
          * TODO(android-xr): replace with microphone capture created from the projected context.
          */
         val microphoneBridge: (suspend (Context, MicrophoneOptions) -> MicrophoneSession)? = null,
-    )
+    ) {
+        internal fun bridgedCapabilities() = DeviceCapabilities(
+            canCapturePhoto = capturePhotoBridge != null,
+            canDisplayText = displayBridge != null,
+            canRecordAudio = microphoneBridge != null,
+            canPlayTts = false,
+            canPlayAudioBytes = playAudioBridge != null,
+            supportsTapEvents = false,
+            supportsStreamingTextUpdates = displayBridge != null,
+        )
+    }
 }

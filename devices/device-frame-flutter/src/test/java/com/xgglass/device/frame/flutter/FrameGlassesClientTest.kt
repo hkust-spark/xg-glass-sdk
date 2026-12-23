@@ -7,6 +7,7 @@ import com.xgglass.core.CaptureOptions
 import com.xgglass.core.CapturedImage
 import com.xgglass.core.ConnectionState
 import com.xgglass.core.DisplayOptions
+import com.xgglass.core.GlassesError
 import com.xgglass.core.GlassesEvent
 import com.xgglass.core.GlassesModel
 import com.xgglass.core.MicrophoneOptions
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -90,6 +93,31 @@ class FrameGlassesClientTest {
     }
 
     @Test
+    fun disconnectStopsTheMicrophoneWhileTheBridgeStillAnswers(): Unit = runBlocking {
+        val bridge = FakeFrameBridge()
+        val client = FrameGlassesClient(bridge)
+        assertTrue(client.connect().isSuccess)
+        client.startMicrophone(MicrophoneOptions()).getOrThrow()
+
+        client.disconnect()
+
+        assertEquals(listOf("stopMicrophone", "disconnect"), bridge.teardownCalls)
+    }
+
+    @Test
+    fun disconnectEndsAnInFlightConnect(): Unit = runBlocking {
+        val bridge = FakeFrameBridge(connects = false)
+        val client = FrameGlassesClient(bridge)
+        val connecting = async(start = CoroutineStart.UNDISPATCHED) { client.connect() }
+
+        client.disconnect()
+
+        assertEquals(GlassesError.NotConnected, withTimeout(TIMEOUT_MS) { connecting.await() }.exceptionOrNull())
+        assertEquals(ConnectionState.Disconnected, client.state.value)
+        assertEquals(1, bridge.disconnectCalls)
+    }
+
+    @Test
     fun microphoneEosIsIdempotentAcrossDisconnectAndLateStop(): Unit = runBlocking {
         val bridge = FakeFrameBridge()
         val client = FrameGlassesClient(bridge)
@@ -126,20 +154,22 @@ class FrameGlassesClientTest {
         error("unreachable")
     }
 
-    private class FakeFrameBridge : FrameFlutterBridge {
+    private class FakeFrameBridge(private val connects: Boolean = true) : FrameFlutterBridge {
         override val state = MutableStateFlow<FrameFlutterState>(FrameFlutterState.Disconnected)
         override val events = MutableSharedFlow<GlassesEvent>(extraBufferCapacity = 16)
         override val microphone = MutableSharedFlow<AudioChunk>(extraBufferCapacity = 16)
 
-        var disconnectCalls = 0
-            private set
-        var stopMicrophoneCalls = 0
-            private set
+        val teardownCalls = mutableListOf<String>()
+        val disconnectCalls get() = teardownCalls.count { it == "disconnect" }
+        val stopMicrophoneCalls get() = teardownCalls.count { it == "stopMicrophone" }
 
-        override suspend fun connect(): Result<Unit> = Result.success(Unit)
+        override suspend fun connect(): Result<Unit> {
+            if (!connects) awaitCancellation()
+            return Result.success(Unit)
+        }
 
         override suspend fun disconnect() {
-            disconnectCalls += 1
+            teardownCalls += "disconnect"
         }
 
         override suspend fun capturePhoto(options: CaptureOptions): Result<CapturedImage> {
@@ -153,7 +183,7 @@ class FrameGlassesClientTest {
         }
 
         override suspend fun stopMicrophone(): Result<Unit> {
-            stopMicrophoneCalls += 1
+            teardownCalls += "stopMicrophone"
             return Result.success(Unit)
         }
     }

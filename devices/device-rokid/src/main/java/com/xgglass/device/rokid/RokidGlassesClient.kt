@@ -36,6 +36,7 @@ import com.xgglass.core.MicrophoneSession
 import com.xgglass.core.PcmFormat
 import com.xgglass.core.PhotoQuality
 import com.xgglass.core.PlayAudioOptions
+import com.xgglass.core.android.PcmPlayback
 import com.xgglass.core.android.playPcmViaAudioTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -45,7 +46,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -96,6 +96,9 @@ class RokidGlassesClient(
     private val btReady: Boolean get() = connection?.bluetoothReady == true
     private val microphoneLock = Any()
     @Volatile private var activeMic: RokidMicrophoneStream? = null
+    private val pcmPlayback = PcmPlayback()
+    private val audioRouteLock = Any()
+    private var routedClips = 0
 
     override suspend fun doConnect() = transportMutex.withLock {
         // A previously lost connection may still have a queued cleanup job.
@@ -108,10 +111,11 @@ class RokidGlassesClient(
         connection = session
         emitLog("Rokid: connecting (BT + Wi-Fi P2P)...")
         try {
-            withTimeout(options.connectTimeoutMs) {
+            withTimeoutOrNull(options.connectTimeoutMs) {
                 ensureBluetoothConnected(session)
                 ensureWifiP2pConnected(session)
-            }
+                true
+            } ?: throw GlassesError.Timeout("Rokid connect")
             check(session.isReady) { "Rokid connection closed during setup" }
         } catch (e: Exception) {
             session.close(e)
@@ -150,6 +154,7 @@ class RokidGlassesClient(
     override suspend fun disconnect() {
         emitLog("Rokid: disconnecting...")
         // Unblock setup before waiting for its mutex.
+        abortConnect()
         connection?.close(CancellationException("Rokid disconnected by caller"))
         withContext(kotlinx.coroutines.NonCancellable) {
             transportMutex.withLock {
@@ -165,6 +170,7 @@ class RokidGlassesClient(
             try { activeMic?.stopNow() } catch (_: Exception) {}
             activeMic = null
         }
+        pcmPlayback.stop()
         // Cancel queued display work while the transport is still available.
         try { display.close() } catch (_: Exception) {}
         try { stopScan() } catch (_: Exception) {}
@@ -187,7 +193,7 @@ class RokidGlassesClient(
                 val remotePath = takeGlassPhotoSuspend(connectionSession, width, height, quality)
                 val localPath = syncSingleFileSuspend(connectionSession, remotePath)
                 withContext(Dispatchers.IO) { File(localPath).readBytes() }
-            } ?: throw GlassesError.Transport("Rokid capture timed out after ${options.timeoutMs} ms")
+            } ?: throw GlassesError.Timeout("Rokid capture")
             Result.success(
                 CapturedImage(
                     jpegBytes = bytes,
@@ -271,7 +277,7 @@ class RokidGlassesClient(
         }
 
         return try {
-            CxrApi.getInstance().setCommunicationDevice()
+            routeAudioToGlasses()
 
             try {
                 playPcmViaAudioTrack(
@@ -279,18 +285,31 @@ class RokidGlassesClient(
                     format = pcm,
                     usageAttributes = AudioAttributes.USAGE_VOICE_COMMUNICATION,
                     interrupt = options.interrupt,
+                    playback = pcmPlayback,
                     unsupportedOpusMessage = "Rokid playAudio: OPUS not supported",
                     checkInitialized = false,
                 ).getOrThrow()
             } finally {
-                runCatching { CxrApi.getInstance().clearCommunicationDevice() }
+                releaseAudioRoute()
             }
 
             Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
-            runCatching { CxrApi.getInstance().clearCommunicationDevice() }
             Result.failure((e as? GlassesError) ?: GlassesError.Transport("Rokid playAudio(RawBytes) failed: ${e.message}", e))
         }
+    }
+
+    // Counted, because an interrupted clip ends after the one that replaced it has started.
+    private fun routeAudioToGlasses() = synchronized(audioRouteLock) {
+        if (routedClips == 0) CxrApi.getInstance().setCommunicationDevice()
+        routedClips += 1
+    }
+
+    private fun releaseAudioRoute() = synchronized(audioRouteLock) {
+        routedClips -= 1
+        if (routedClips == 0) runCatching { CxrApi.getInstance().clearCommunicationDevice() }
     }
 
     override suspend fun startMicrophone(options: MicrophoneOptions): Result<MicrophoneSession> = synchronized(microphoneLock) {

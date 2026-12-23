@@ -20,7 +20,11 @@ on:
       - "kotlin/app-contract/**"
       - "devices/device-even/**"
       - "devices/device-omi-ios/**"
+      - "devices/device-simulator-ios/**"
       - "devices/omi-shared/**"
+
+permissions:
+  contents: read
 
 jobs:
   ios-deps:

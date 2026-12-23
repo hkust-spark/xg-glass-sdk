@@ -189,21 +189,15 @@ def _apply_cfg_to_project(project: Path, cfg: XgConfig) -> None:
                 lambda _m: f'appEntryClass.set("{cfg.entry_class}")',
                 s,
             )
-        if cfg.rayneo_mercury_aar_dir:
-            # Normalize to a File(rootDir, "...").absolutePath style.
+        aar_dir = cfg.rayneo_mercury_aar_dir
+        if not aar_dir and cfg.sdk_path:
+            aar_dir = f"{cfg.sdk_path}/third_party/rayneo/aar"
+        if aar_dir:
+            # File(rootDir, "...") is the form older projects have; it breaks absolute paths.
+            escaped = aar_dir.replace("\\", "/")
             s = re.sub(
-                r'mercuryAarDir\.set\(File\(rootDir,\s*".*?"\)\.absolutePath\)',
-                lambda _m: (
-                    f'mercuryAarDir.set(File(rootDir, "{cfg.rayneo_mercury_aar_dir}").absolutePath)'
-                ),
-                s,
-            )
-        elif cfg.sdk_path:
-            s = re.sub(
-                r'mercuryAarDir\.set\(File\(rootDir,\s*".*?"\)\.absolutePath\)',
-                lambda _m: (
-                    f'mercuryAarDir.set(File(rootDir, "{cfg.sdk_path}/third_party/rayneo/aar").absolutePath)'
-                ),
+                r'mercuryAarDir\.set\((?:File\(rootDir,\s*|rootDir\.resolve\()".*?"\)\.absolutePath\)',
+                lambda _m: f'mercuryAarDir.set(rootDir.resolve("{escaped}").absolutePath)',
                 s,
             )
         app_gradle.write_text(s, encoding="utf-8")

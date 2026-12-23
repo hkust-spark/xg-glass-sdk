@@ -40,6 +40,9 @@ internal class FakeEvenBlePeripherals {
 
     private var scanCallback: ScanCallback? = null
 
+    /** Arms whose GATT client has been closed. */
+    val closedArms: MutableSet<EvenArm> = Collections.synchronizedSet(mutableSetOf())
+
     init {
         mockkStatic(ContextCompat::class)
         seedBluetoothGattDescriptorConstants()
@@ -182,7 +185,7 @@ internal class FakeEvenBlePeripherals {
             true
         }
         every { peripheral.gatt.disconnect() } just runs
-        every { peripheral.gatt.close() } just runs
+        every { peripheral.gatt.close() } answers { closedArms.add(peripheral.arm) }
         every { peripheral.gatt.setCharacteristicNotification(any(), any()) } returns true
         every { peripheral.gatt.getService(any()) } answers { peripheral.services[firstArg()] }
         every { peripheral.gatt.writeDescriptor(any<BluetoothGattDescriptor>()) } answers {

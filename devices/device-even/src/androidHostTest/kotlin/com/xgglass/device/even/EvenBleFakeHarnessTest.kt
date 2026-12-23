@@ -3,6 +3,7 @@ package com.xgglass.device.even
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothProfile
 import com.xgglass.core.ConnectionState
+import com.xgglass.core.DisplayMode
 import com.xgglass.core.DisplayOptions
 import com.xgglass.core.GlassesError
 import com.xgglass.core.GlassesEvent
@@ -25,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class EvenBleFakeHarnessTest {
@@ -201,6 +203,90 @@ class EvenBleFakeHarnessTest {
         }
     }
 
+    @Test
+    fun disconnectWhileScanningEndsConnectAtOnce() = runBlocking<Unit> {
+        val fake = FakeEvenBlePeripherals()
+        val client = EvenGlassesClient(fake.context)
+        val connected = async { client.connect() }
+        fake.awaitScanStarted()
+
+        client.disconnect()
+
+        assertSame(GlassesError.NotConnected, withTimeout(1_000) { connected.await() }.exceptionOrNull())
+        assertEquals(ConnectionState.Disconnected, client.state.value)
+    }
+
+    @Test
+    fun disconnectDuringGattSetupEndsConnectAndClosesBothArms() = runBlocking<Unit> {
+        val fake = FakeEvenBlePeripherals()
+        val client = EvenGlassesClient(fake.context)
+        val connected = async { client.connect() }
+        fake.awaitScanStarted()
+        fake.deliverScanResult(EvenArm.LEFT)
+        fake.deliverScanResult(EvenArm.RIGHT)
+        fake.awaitGattCallback(EvenArm.LEFT)
+        fake.awaitGattCallback(EvenArm.RIGHT)
+        connectOneArm(fake, EvenArm.LEFT)
+
+        client.disconnect()
+
+        assertSame(GlassesError.NotConnected, withTimeout(1_000) { connected.await() }.exceptionOrNull())
+        assertEquals(ConnectionState.Disconnected, client.state.value)
+        assertEquals(setOf(EvenArm.LEFT, EvenArm.RIGHT), fake.closedArms.toSet())
+    }
+
+    @Test
+    fun cancelledDisconnectStillClosesBothArms() = runBlocking<Unit> {
+        val fake = FakeEvenBlePeripherals()
+        val client = EvenGlassesClient(fake.context)
+        assertTrue(connectThroughServices(client, fake).isSuccess)
+        val acks = launch(Dispatchers.Default) { ackEveryCommand(fake) }
+        client.startMicrophone().getOrThrow()
+        acks.cancelAndJoin()
+
+        // The microphone-off command gets no answer, so disconnect() is waiting when it is cancelled.
+        val opsBefore = fake.recordedOps().size
+        val disconnecting = launch(Dispatchers.Default) { client.disconnect() }
+        fake.awaitCommandWrite(EvenArm.RIGHT, EvenMicProtocol.CONTROL_COMMAND, afterIndex = opsBefore)
+        disconnecting.cancelAndJoin()
+
+        assertEquals(setOf(EvenArm.LEFT, EvenArm.RIGHT), fake.closedArms.toSet())
+        assertEquals(ConnectionState.Disconnected, client.state.value)
+    }
+
+    @Test
+    fun appendContinuesTheTextOnTheGlasses() = runBlocking<Unit> {
+        val fake = FakeEvenBlePeripherals()
+        val client = EvenGlassesClient(fake.context)
+        try {
+            assertTrue(connectThroughServices(client, fake).isSuccess)
+            val acks = launch(Dispatchers.Default) { ackEveryCommand(fake) }
+            val append = DisplayOptions(mode = DisplayMode.APPEND)
+
+            client.display("Hel").getOrThrow()
+            client.display("lo", append).getOrThrow()
+            assertEquals("Hello", lastDisplayedText(fake))
+
+            // An empty delta must not clear the screen.
+            client.display("", append).getOrThrow()
+            client.display("!", append).getOrThrow()
+            assertEquals("Hello!", lastDisplayedText(fake))
+            assertFalse(fake.hasCommandWrite(EvenArm.LEFT, EvenClearScreenProtocol.COMMAND))
+
+            client.display("New").getOrThrow()
+            assertEquals("New", lastDisplayedText(fake))
+            acks.cancelAndJoin()
+        } finally {
+            disconnectQuietly(client)
+        }
+    }
+
+    private fun lastDisplayedText(fake: FakeEvenBlePeripherals): String =
+        fake.recordedOps()
+            .filterIsInstance<FakeEvenBlePeripherals.CharacteristicWrite>()
+            .last { it.command == EvenTextProtocol.COMMAND }
+            .value.drop(TEXT_HEADER_BYTES).toByteArray().decodeToString()
+
     /** Acks with a small delay, so commands issued close together really do queue up. */
     private suspend fun ackEveryCommand(fake: FakeEvenBlePeripherals) {
         var next = 0
@@ -311,4 +397,8 @@ class EvenBleFakeHarnessTest {
 
     private val ByteArray.command: Int
         get() = first().toInt() and 0xFF
+
+    private companion object {
+        const val TEXT_HEADER_BYTES = 9
+    }
 }

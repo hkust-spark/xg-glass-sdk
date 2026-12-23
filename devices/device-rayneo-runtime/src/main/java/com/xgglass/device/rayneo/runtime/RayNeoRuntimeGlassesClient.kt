@@ -50,6 +50,7 @@ import com.xgglass.core.VideoFrame
 import com.xgglass.core.VideoFrameEncoding
 import com.xgglass.core.VideoStreamOptions
 import com.xgglass.core.VideoStreamSession
+import com.xgglass.core.android.PcmPlayback
 import com.xgglass.core.android.openAndroidMicrophone
 import com.xgglass.core.android.playEncodedViaMediaPlayer
 import com.xgglass.core.android.stopEncodedPlayback
@@ -105,6 +106,7 @@ class RayNeoRuntimeGlassesClient(
     @Volatile private var activeVideoSession: PushVideoStreamSession? = null
     @Volatile private var activeVideoFrameCache: RayNeoVideoFrameCaptureCache? = null
     @Volatile private var activePlayer: MediaPlayer? = null
+    private val pcmPlayback = PcmPlayback()
     @Volatile private var batteryReceiver: BroadcastReceiver? = null
     @Volatile private var lastBatteryPercent: Int? = null
     private val videoStreamSlot = RayNeoVideoStreamSlot<PushVideoStreamSession, RayNeoVideoStreamHandle>()
@@ -121,6 +123,7 @@ class RayNeoRuntimeGlassesClient(
         try { activeMic?.stop() } catch (_: Exception) {}
         activeMic = null
         stopEncodedPlayback(activePlayer)
+        pcmPlayback.stop()
         activePlayer = null
         _state.value = ConnectionState.Disconnected
     }
@@ -304,6 +307,7 @@ class RayNeoRuntimeGlassesClient(
         return try {
             if (options.interrupt) {
                 stopEncodedPlayback(activePlayer)
+                pcmPlayback.stop()
                 activePlayer = null
             }
             ensureMusicVolumeNotZero()
@@ -331,6 +335,7 @@ class RayNeoRuntimeGlassesClient(
             format = pcm,
             usageAttributes = AudioAttributes.USAGE_MEDIA,
             interrupt = false,
+            playback = pcmPlayback,
             legacyStreamType = AudioManager.STREAM_MUSIC,
             unsupportedOpusMessage = "RayNeo playAudio: OPUS PCM not supported",
             uninitializedMessage = "RayNeo AudioTrack not initialized",
@@ -357,9 +362,9 @@ class RayNeoRuntimeGlassesClient(
         if (activeMic != null) return Result.failure(GlassesError.Busy)
 
         // RayNeo runtime implementation provides raw PCM only. (Apps can encode to AAC/Opus if desired.)
-        val encoding = when (options.preferredEncoding) {
-            AudioEncoding.PCM_S16_LE -> AudioEncoding.PCM_S16_LE
-            AudioEncoding.PCM_S8 -> AudioEncoding.PCM_S8
+        when (options.preferredEncoding) {
+            AudioEncoding.PCM_S16_LE,
+            AudioEncoding.PCM_S8 -> Unit
             AudioEncoding.OPUS -> return Result.failure(GlassesError.Unsupported("RayNeo runtime microphone: OPUS not supported (use PCM + app-side encoder)"))
             AudioEncoding.LC3 -> return Result.failure(GlassesError.Unsupported("RayNeo runtime microphone: LC3 not supported (use PCM + app-side encoder)"))
         }

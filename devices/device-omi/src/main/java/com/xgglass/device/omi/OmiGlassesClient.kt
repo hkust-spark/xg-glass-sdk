@@ -42,6 +42,7 @@ import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
@@ -108,7 +109,10 @@ class OmiGlassesClient(
         val kind: OperationKind,
         val uuid: UUID,
         val continuation: CancellableContinuation<ByteArray>,
-    )
+    ) {
+        /** Guarded by [operationLock]. True once the request may have reached the glasses. */
+        var issued = false
+    }
 
     // GATT plumbing
     @Volatile
@@ -125,6 +129,7 @@ class OmiGlassesClient(
     private val photoLock = Any()
     private var photoBuffer = mutableListOf<Byte>()
     private var lastPhotoChunkId = -1
+    private var photoChunkLost = false
     private var photoContinuation: kotlinx.coroutines.CancellableContinuation<Result<CapturedImage>>? = null
 
     private val ignoredButtonReleaseEvents = AtomicLong(0)
@@ -175,9 +180,9 @@ class OmiGlassesClient(
             } catch (_: TimeoutCancellationException) {
                 closeGatt()
                 throw GlassesError.Timeout("Omi connect")
-            } catch (ce: CancellationException) {
+            } catch (error: Exception) {
                 closeGatt()
-                throw ce
+                throw error
             }
         }
     }
@@ -193,6 +198,7 @@ class OmiGlassesClient(
     }
 
     override suspend fun disconnect() {
+        abortConnect()
         // Closing the link cancels all subscriptions without waiting for a remote CCCD reply.
         closeGatt()
         resetCapabilities()
@@ -219,8 +225,7 @@ class OmiGlassesClient(
                 kotlinx.coroutines.suspendCancellableCoroutine { cont ->
                     synchronized(photoLock) {
                         photoContinuation = cont
-                        photoBuffer.clear()
-                        lastPhotoChunkId = -1
+                        resetPhotoBuffer()
                     }
 
                     val commandJob = scope.launch {
@@ -245,8 +250,7 @@ class OmiGlassesClient(
                             if (photoContinuation === cont) {
                                 photoContinuation = null
                             }
-                            photoBuffer.clear()
-                            lastPhotoChunkId = -1
+                            resetPhotoBuffer()
                         }
                     }
                 }
@@ -340,6 +344,7 @@ class OmiGlassesClient(
                             emitLog("Omi: GATT disconnected")
                             closeGatt()
                             _state.value = ConnectionState.Disconnected
+                            if (cont.isActive) cont.resumeWithException(GlassesError.Transport("Omi disconnected during connect"))
                         }
                     } else {
                         emitLog("Omi: GATT error status=$status")
@@ -459,13 +464,21 @@ class OmiGlassesClient(
                             val isEof = (data[0].toInt() and 0xFF) == 0xFF && (data[1].toInt() and 0xFF) == 0xFF
                             if (isEof) {
                                 // End of photo reached
+                                var chunkLost = false
                                 val (cont, rawBytes) = synchronized(photoLock) {
+                                    // No data: a leftover marker from an earlier capture.
+                                    if (photoBuffer.isEmpty()) return
                                     val pending = photoContinuation
                                     photoContinuation = null
                                     val bytes = photoBuffer.toByteArray()
-                                    photoBuffer.clear()
-                                    lastPhotoChunkId = -1
+                                    chunkLost = photoChunkLost
+                                    resetPhotoBuffer()
                                     pending to bytes
+                                }
+                                if (chunkLost) {
+                                    val error = GlassesError.Transport("Omi photo is incomplete: a chunk was lost")
+                                    cont?.resumeWith(Result.success(Result.failure(error)))
+                                    return
                                 }
                                 val jpegStart = findJpegStart(rawBytes)
                                 val jpegBytes = if (jpegStart > 0) {
@@ -483,7 +496,7 @@ class OmiGlassesClient(
 
                                 val warning = synchronized(photoLock) {
                                     if (packetId == 0) {
-                                        photoBuffer.clear()
+                                        resetPhotoBuffer()
                                         lastPhotoChunkId = 0
                                         // Hardware may prepend a 1-byte orientation header before JPEG
                                         photoBuffer.addAll(payload.toList())
@@ -495,6 +508,7 @@ class OmiGlassesClient(
                                     } else {
                                         val message = "Omi: WARN dropped photo chunk (expected ${lastPhotoChunkId + 1}, got $packetId)"
                                         lastPhotoChunkId = packetId
+                                        photoChunkLost = true
                                         photoBuffer.addAll(payload.toList())
                                         message
                                     }
@@ -555,6 +569,13 @@ class OmiGlassesClient(
                 bluetoothGatt = null
             }
         }
+    }
+
+    /** Call with [photoLock] held. */
+    private fun resetPhotoBuffer() {
+        photoBuffer.clear()
+        lastPhotoChunkId = -1
+        photoChunkLost = false
     }
 
     private fun updatePhotoCapability(canCapturePhoto: Boolean) {
@@ -677,7 +698,7 @@ class OmiGlassesClient(
                         val outstanding = synchronized(operationLock) {
                             if (pendingOperation === operation) {
                                 pendingOperation = null
-                                true
+                                operation.issued
                             } else false
                         }
                         // A cancelled Android operation cannot be cancelled on the wire. Close the
@@ -688,7 +709,10 @@ class OmiGlassesClient(
                         }
                     }
                     try {
-                        if (continuation.isActive && !start()) {
+                        val issue = synchronized(operationLock) {
+                            continuation.isActive.also { operation.issued = it }
+                        }
+                        if (issue && !start()) {
                             completeOperation(gatt, kind, uuid, BluetoothGatt.GATT_FAILURE)
                         }
                     } catch (error: Exception) {
@@ -765,8 +789,7 @@ class OmiGlassesClient(
         val capture = synchronized(photoLock) {
             photoContinuation.also {
                 photoContinuation = null
-                photoBuffer.clear()
-                lastPhotoChunkId = -1
+                resetPhotoBuffer()
             }
         }
         capture?.let { if (it.isActive) it.resumeWith(Result.success(Result.failure(GlassesError.NotConnected))) }
@@ -865,7 +888,11 @@ class OmiGlassesClient(
 
     private fun createAudioSession(fmt: AudioFormat): MicrophoneSession {
 
-        val audioFlow = MutableSharedFlow<AudioChunk>(extraBufferCapacity = 128)
+        val audioFlow = MutableSharedFlow<AudioChunk>(
+            extraBufferCapacity = 128,
+            // Drop old audio rather than the newest chunk, which may be the end-of-stream marker.
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
         val seq = AtomicLong(0)
 
         return object : OmiMicrophoneSession {
@@ -888,23 +915,27 @@ class OmiGlassesClient(
                 }
             }
 
-            override suspend fun stop() = microphoneMutex.withLock {
+            // Often called from a `finally` in a cancelled coroutine, where it must still turn the
+            // microphone off. The GATT timeout keeps it short.
+            override suspend fun stop() {
+                val session = this
+                withContext(NonCancellable) { microphoneMutex.withLock { stopLocked(session) } }
+            }
+
+            private suspend fun stopLocked(session: MicrophoneSession) {
                 try {
-                    if (audioSession === this) {
-                        audioSession = null
-                        val gatt = bluetoothGatt
-                        val characteristic = audioCharacteristic
-                        if (gatt != null && characteristic != null) {
-                            gattWriteMutex.withLock {
-                                val descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID)
-                                if (descriptor != null) {
-                                    awaitGattOperation(gatt, OperationKind.DESCRIPTOR, characteristic.uuid) {
-                                        writeDescriptorCompat(gatt, descriptor, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
-                                    }
-                                }
-                                gatt.setCharacteristicNotification(characteristic, false)
+                    if (audioSession !== session) return
+                    audioSession = null
+                    val gatt = bluetoothGatt ?: return
+                    val characteristic = audioCharacteristic ?: return
+                    gattWriteMutex.withLock {
+                        val descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID)
+                        if (descriptor != null) {
+                            awaitGattOperation(gatt, OperationKind.DESCRIPTOR, characteristic.uuid) {
+                                writeDescriptorCompat(gatt, descriptor, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
                             }
                         }
+                        gatt.setCharacteristicNotification(characteristic, false)
                     }
                 } finally {
                     finish()
@@ -949,7 +980,6 @@ class OmiGlassesClient(
     )
 
     companion object {
-        // BLE UUIDs from the Omi report; kept for future BLE GATT implementation.
         internal val AUDIO_SERVICE_UUID: UUID =
             UUID.fromString("19B10000-E8F2-537E-4F6C-D104768A1214")
         internal val AUDIO_DATA_UUID: UUID =
@@ -963,9 +993,6 @@ class OmiGlassesClient(
         // Source: Bluetooth SIG Battery Service 1.1 Battery Level characteristic, same BAS spec.
         internal val BATTERY_LEVEL_UUID: UUID =
             UUID.fromString("00002A19-0000-1000-8000-00805F9B34FB")
-
-        internal val DEVICE_INFO_SERVICE_UUID: UUID =
-            UUID.fromString("0000180A-0000-1000-8000-00805F9B34FB")
 
         internal val PHOTO_CONTROL_UUID: UUID =
             UUID.fromString("19B10006-E8F2-537E-4F6C-D104768A1214")

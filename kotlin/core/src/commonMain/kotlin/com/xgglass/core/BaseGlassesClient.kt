@@ -1,13 +1,17 @@
 package com.xgglass.core
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.Volatile
@@ -43,6 +47,10 @@ abstract class BaseGlassesClient(
 
     private val connectMutex = Mutex()
 
+    /** Runs [doConnect] while a connect is in flight, so [abortConnect] can end it. */
+    @Volatile
+    private var connectAttempt: Job? = null
+
     protected open val markConnectingOnConnect: Boolean = true
     protected open val rethrowConnectCancellation: Boolean = false
 
@@ -68,29 +76,51 @@ abstract class BaseGlassesClient(
             return preflight
         }
 
+        // A child of the caller: cancelling either the caller or this job stops doConnect().
+        val attempt = Job(currentCoroutineContext()[Job])
+        connectAttempt = attempt
         if (markConnectingOnConnect) {
             _state.value = ConnectionState.Connecting
         }
 
         return try {
-            doConnect()
-            if (publishConnectedState()) {
+            withContext(attempt) { doConnect() }
+            // complete() returns false if abortConnect() got there first.
+            if (attempt.complete() && publishConnectedState()) {
                 Result.success(Unit)
             } else {
                 _state.value = ConnectionState.Disconnected
                 Result.failure(GlassesError.NotConnected)
             }
-        } catch (ce: CancellationException) {
-            _state.value = ConnectionState.Disconnected
-            if (rethrowConnectCancellation) {
-                throw ce
-            }
-            Result.failure(ce)
         } catch (e: Exception) {
-            val err = mapConnectError(e)
-            _state.value = ConnectionState.Error(err)
-            Result.failure(err)
+            val aborted = attempt.isCancelled && currentCoroutineContext().isActive
+            if (aborted) {
+                _state.value = ConnectionState.Disconnected
+                Result.failure(GlassesError.NotConnected)
+            } else if (e is CancellationException) {
+                _state.value = ConnectionState.Disconnected
+                if (rethrowConnectCancellation) {
+                    throw e
+                }
+                Result.failure(e)
+            } else {
+                val err = mapConnectError(e)
+                _state.value = ConnectionState.Error(err)
+                Result.failure(err)
+            }
+        } finally {
+            attempt.complete()
+            connectAttempt = null
         }
+    }
+
+    /**
+     * Cancel a [connect] that is still running; it then fails with [GlassesError.NotConnected].
+     * Adapters call this first in `disconnect()`, and afterwards release whatever [doConnect] had
+     * already opened. Does nothing when no connect is in flight.
+     */
+    protected fun abortConnect() {
+        connectAttempt?.cancel()
     }
 
     protected open fun shouldShortCircuitConnect(state: ConnectionState): Boolean {

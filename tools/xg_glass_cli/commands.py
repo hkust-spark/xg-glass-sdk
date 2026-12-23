@@ -372,8 +372,8 @@ def _build_project(project_dir: Path, args: argparse.Namespace) -> None:
     cmd_build(
         argparse.Namespace(
             project=str(project_dir),
-            variant=getattr(args, "variant", "debug"),
-            module=getattr(args, "module", "app"),
+            variant=getattr(args, "variant", None),
+            module=getattr(args, "module", None),
             config=getattr(args, "config", DEFAULT_CONFIG_FILE),
             entry_class=None,
             sdk=None,
@@ -389,8 +389,8 @@ def _install_run_project(
     ensure_simulator: bool,
     sim_video: Path | None,
 ) -> int:
-    variant = getattr(args, "variant", "debug")
-    module = getattr(args, "module", "app")
+    variant = getattr(args, "variant", None)
+    module = getattr(args, "module", None)
     config = getattr(args, "config", DEFAULT_CONFIG_FILE)
     serial = getattr(args, "serial", None)
     package = getattr(args, "package", None)

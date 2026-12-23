@@ -5,7 +5,7 @@ This is a minimal command-line tool for driving an Android host project based on
 - `xg-glass init <dir>`: generate a developer project from a template (default: `./templates/kotlin-app`, using `includeBuild`)
 - `xg-glass build`: build the phone host APK (for RayNeo, it will auto-generate and package the glasses host APK into assets before building)
 - `xg-glass install`: install onto the phone via `adb install`
-- `xg-glass run`: launch the app via `adb shell monkey`
+- `xg-glass run`: launch the app via `adb shell am start`
 - `xg-glass doctor`: diagnose Java, Android SDK, adb, emulator, Flutter, SDK cache, and network setup
 - `xg-glass validate`: run guided hardware validation and write a paste-ready report
 

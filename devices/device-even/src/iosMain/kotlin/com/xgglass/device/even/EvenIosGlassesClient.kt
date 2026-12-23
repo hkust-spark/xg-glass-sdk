@@ -8,6 +8,7 @@ import com.xgglass.core.CaptureOptions
 import com.xgglass.core.CapturedImage
 import com.xgglass.core.ConnectionState
 import com.xgglass.core.DeviceCapabilities
+import com.xgglass.core.DisplayMode
 import com.xgglass.core.DisplayOptions
 import com.xgglass.core.GlassesError
 import com.xgglass.core.GlassesEvent
@@ -28,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -53,6 +55,7 @@ import platform.CoreBluetooth.CBCharacteristic
 import platform.CoreBluetooth.CBCharacteristicWriteWithoutResponse
 import platform.CoreBluetooth.CBPeripheral
 import platform.CoreBluetooth.CBPeripheralDelegateProtocol
+import platform.CoreBluetooth.CBPeripheralStateConnected
 import platform.CoreBluetooth.CBService
 import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSData
@@ -61,6 +64,8 @@ import platform.Foundation.NSNumber
 import platform.Foundation.NSThread
 import platform.Foundation.create
 import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -110,6 +115,12 @@ class EvenIosGlassesClient(
     private var scanContinuation: CancellableContinuation<EvenScanPair>? = null
     private val scanByChannel = linkedMapOf<String, MutableMap<EvenArm, EvenScannedPeripheral>>()
     private val connectionsByPeripheralId = mutableMapOf<String, ArmConnection>()
+
+    /** Arms whose link we closed ourselves and whose didDisconnectPeripheral is still to come. */
+    private val closingPeripheralIds = mutableSetOf<String>()
+
+    /** The text on the glasses, which [DisplayMode.APPEND] continues. */
+    private var shownText = ""
 
     @Volatile
     private var leftArm: ArmConnection? = null
@@ -193,14 +204,14 @@ class EvenIosGlassesClient(
     }
 
     override suspend fun disconnect() {
-        withContext(Dispatchers.Main) {
+        // Teardown must finish even if the caller is cancelled, or both links would stay open.
+        withContext(Dispatchers.Main + NonCancellable) {
+            abortConnect()
             val disconnectCancellation = CancellationException("Even G1 iOS connect cancelled by disconnect")
             try {
                 val current = microphoneSession
                 current?.stop()
                 stopMicrophoneOnRight(current)
-            } catch (ce: CancellationException) {
-                throw ce
             } catch (error: Throwable) {
                 emitLog("Even G1 iOS: microphone stop during disconnect failed: ${error.message}")
             }
@@ -220,33 +231,31 @@ class EvenIosGlassesClient(
             return Result.failure(GlassesError.NotConnected)
         }
         return withContext(Dispatchers.Main) {
+            val append = options.mode == DisplayMode.APPEND
             var attemptedDisplayPacket = false
             try {
                 if (text.isEmpty()) {
-                    sendCommandBoth(EvenClearScreenProtocol.frame(), ::isGenericAck)
+                    if (append) return@withContext Result.success(Unit)
+                    commandMutex.withLock {
+                        sendCommandBothUnlocked(EvenClearScreenProtocol.frame(), ::isGenericAck)
+                        shownText = ""
+                    }
                     return@withContext Result.success(Unit)
                 }
 
-                val rawPages = EvenTextProtocol.validatedDisplayPages(text).ifEmpty { listOf(text) }
                 val sync = textSequence++ and 0xFF
-                commandMutex.withLock {
-                    rawPages.forEachIndexed { index, pageText ->
-                        val packets = EvenTextProtocol.packets(
-                            page = EvenTextPage(
-                                text = pageText,
-                                currentPage = index + 1,
-                                totalPages = rawPages.size,
-                                screenStatus = EvenTextProtocol.screenStatus(EvenTextStatus.TEXT_SHOW),
-                            ),
-                            syncSequence = sync,
-                        )
-                        for (packet in packets) {
+                val pageCount = commandMutex.withLock {
+                    val update = EvenTextProtocol.displayUpdate(shownText, text, append)
+                    for (page in update.pages) {
+                        for (packet in EvenTextProtocol.packets(page, syncSequence = sync)) {
                             attemptedDisplayPacket = true
                             sendCommandBothUnlocked(packet, ::isGenericAck)
                         }
                     }
+                    shownText = update.fullText
+                    update.pages.size
                 }
-                emitLog("Even G1 iOS: display sent ${text.length} chars across ${rawPages.size} page(s)")
+                emitLog("Even G1 iOS: display sent ${text.length} chars across $pageCount page(s)")
                 Result.success(Unit)
             } catch (ce: CancellationException) {
                 throw ce
@@ -334,8 +343,10 @@ class EvenIosGlassesClient(
         suspendCancellableCoroutine<Unit> { continuation ->
             powerContinuation = continuation
             continuation.invokeOnCancellation {
-                if (powerContinuation === continuation) {
-                    powerContinuation = null
+                runOnMain {
+                    if (powerContinuation === continuation) {
+                        powerContinuation = null
+                    }
                 }
             }
         }
@@ -353,9 +364,11 @@ class EvenIosGlassesClient(
             }
 
             continuation.invokeOnCancellation {
-                if (scanContinuation === continuation) {
-                    scanContinuation = null
-                    manager.stopScan()
+                runOnMain {
+                    if (scanContinuation === continuation) {
+                        scanContinuation = null
+                        manager.stopScan()
+                    }
                 }
             }
 
@@ -381,10 +394,12 @@ class EvenIosGlassesClient(
             manager.connectPeripheral(peripheral, null)
 
             continuation.invokeOnCancellation {
-                if (connection.setupContinuation === continuation) {
-                    connection.setupContinuation = null
+                runOnMain {
+                    if (connection.setupContinuation === continuation) {
+                        connection.setupContinuation = null
+                    }
+                    connection.close(manager, CancellationException("Even G1 iOS $arm connect cancelled"))
                 }
-                connection.close(manager, CancellationException("Even G1 iOS $arm connect cancelled"))
             }
         }
 
@@ -614,6 +629,7 @@ class EvenIosGlassesClient(
     private fun closeConnections(error: Exception = GlassesError.Transport("Even G1 iOS connection closed")) {
         assertMainThread("closeConnections")
         stopHeartbeat()
+        shownText = ""
         val manager = centralManager
         val scan = scanContinuation
         scanContinuation = null
@@ -653,6 +669,7 @@ class EvenIosGlassesClient(
         var rxCharacteristic: CBCharacteristic? = null
         var setupContinuation: CancellableContinuation<ArmConnection>? = null
 
+        private var closed = false
         private val pendingResponses = mutableMapOf<Int, CancellableContinuation<ByteArray>>()
         private var notificationContinuation: CancellableContinuation<Boolean>? = null
         private var writeReadyContinuation: CancellableContinuation<Unit>? = null
@@ -729,8 +746,10 @@ class EvenIosGlassesClient(
                 notificationContinuation = continuation
                 peripheral.setNotifyValue(true, rx)
                 continuation.invokeOnCancellation {
-                    if (notificationContinuation === continuation) {
-                        notificationContinuation = null
+                    runOnMain {
+                        if (notificationContinuation === continuation) {
+                            notificationContinuation = null
+                        }
                     }
                 }
             }
@@ -773,8 +792,10 @@ class EvenIosGlassesClient(
                         }
 
                         continuation.invokeOnCancellation {
-                            if (pendingResponses[command] === continuation) {
-                                pendingResponses.remove(command)
+                            runOnMain {
+                                if (pendingResponses[command] === continuation) {
+                                    pendingResponses.remove(command)
+                                }
                             }
                         }
                     }
@@ -812,8 +833,10 @@ class EvenIosGlassesClient(
                         writeReadyContinuation = continuation
                         ownedContinuation = continuation
                         continuation.invokeOnCancellation {
-                            if (writeReadyContinuation === continuation) {
-                                writeReadyContinuation = null
+                            runOnMain {
+                                if (writeReadyContinuation === continuation) {
+                                    writeReadyContinuation = null
+                                }
                             }
                         }
                     }
@@ -881,9 +904,15 @@ class EvenIosGlassesClient(
                     continuation.resumeWithException(error)
                 }
             }
+            // Cleanup can reach the same connection twice. By the second time, a new connect() may
+            // already be using this peripheral.
+            if (closed) return
+            closed = true
+            val peripheralId = peripheral.identifier.UUIDString
             rxCharacteristic?.let { peripheral.setNotifyValue(false, it) }
+            if (peripheral.state == CBPeripheralStateConnected) closingPeripheralIds += peripheralId
             manager?.cancelPeripheralConnection(peripheral)
-            connectionsByPeripheralId.remove(peripheral.identifier.UUIDString)
+            if (connectionsByPeripheralId[peripheralId] === this) connectionsByPeripheralId.remove(peripheralId)
             txCharacteristic = null
             rxCharacteristic = null
         }
@@ -908,7 +937,9 @@ class EvenIosGlassesClient(
             central: CBCentralManager,
             didConnectPeripheral: CBPeripheral,
         ) {
-            val connection = connectionsByPeripheralId[didConnectPeripheral.identifier.UUIDString] ?: return
+            val peripheralId = didConnectPeripheral.identifier.UUIDString
+            closingPeripheralIds -= peripheralId
+            val connection = connectionsByPeripheralId[peripheralId] ?: return
             emitLog("Even G1 iOS: ${connection.arm} connected; discovering services")
             didConnectPeripheral.delegate = this
             connection.handleConnected()
@@ -930,14 +961,23 @@ class EvenIosGlassesClient(
             didDisconnectPeripheral: CBPeripheral,
             error: NSError?,
         ) {
-            val connection = connectionsByPeripheralId[didDisconnectPeripheral.identifier.UUIDString]
-            val transportError = error.toTransportError("Even G1 iOS ${connection?.arm ?: "arm"} disconnected")
-            if (connection?.setupContinuation != null) {
+            val peripheralId = didDisconnectPeripheral.identifier.UUIDString
+            val connection = connectionsByPeripheralId[peripheralId]
+            if (closingPeripheralIds.remove(peripheralId)) {
+                // The end of a link we closed ourselves. If a new connect() is already waiting for
+                // this arm, ask again: the old link's teardown may have swallowed its request.
+                if (connection != null) central.connectPeripheral(didDisconnectPeripheral, null)
+                return
+            }
+            // An arm we no longer track has nothing to tear down.
+            if (connection == null) return
+            val transportError = error.toTransportError("Even G1 iOS ${connection.arm} disconnected")
+            if (connection.setupContinuation != null) {
                 connection.failSetup(transportError)
                 return
             }
             if (_state.value is ConnectionState.Connected || _state.value is ConnectionState.Connecting) {
-                teardownAfterLinkLoss("${connection?.arm ?: "arm"} disconnect", transportError)
+                teardownAfterLinkLoss("${connection.arm} disconnect", transportError)
             }
         }
 
@@ -1046,6 +1086,11 @@ internal fun ByteArray.toNSData(): NSData = if (isEmpty()) {
 
 private fun NSError?.toTransportError(fallback: String): GlassesError.Transport =
     GlassesError.Transport(this?.localizedDescription ?: fallback)
+
+/** Cancellation handlers run on whichever thread cancels, but this client's state belongs to Main. */
+private fun runOnMain(block: () -> Unit) {
+    if (NSThread.isMainThread) block() else dispatch_async(dispatch_get_main_queue(), block)
+}
 
 private fun assertMainThread(operation: String) {
     if (!NSThread.isMainThread) {

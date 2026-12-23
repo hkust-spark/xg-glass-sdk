@@ -59,9 +59,12 @@ From the SDK build host, generate a full (non-`--sim`) project and run it on the
 ```bash
 xg-glass init /path/to/myrokidapp
 cd /path/to/myrokidapp
+xg-glass build
+xg-glass install --serial <phone-serial>
 xg-glass run --serial <phone-serial>
-# or: ./gradlew :app:assembleDebug && xg-glass install --serial <phone-serial>
 ```
+
+Inside a project, `run` only launches the app; it does not build or install it.
 
 The app launches with **ROKID** preselected in the device dropdown.
 
@@ -71,8 +74,8 @@ The app launches with **ROKID** preselected in the device dropdown.
    nearby-devices permission. Expect the log to show the BT scan → init → Wi-Fi P2P
    handshake, then **Status: Connected**. Commands become enabled.
    - Connect is bounded by `RokidOptions.connectTimeoutMs` (default 30 s). With no
-     glasses in range it fails cleanly: `connect(ROKID) => false Timed out waiting
-     for 30000 ms` and returns to **Status: Disconnected** (verified on-device).
+     glasses in range it fails cleanly: the log shows `connect(ROKID) => false Timeout: Rokid
+     connect`, and you can tap **Connect** again.
 2. **Capture photo** — trigger a capture command; a `CapturedImage` (JPEG) should
    return. Verify the image is non-empty and roughly the expected resolution.
 3. **Display text** — trigger a display command; confirm the text appears on the

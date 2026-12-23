@@ -47,7 +47,6 @@ internal object OmiBleUuids {
     const val BUTTON_TRIGGER = "23BA7925-0000-1000-7450-346EAC492E92"
 
     /** Advertised device names accepted by the scan, in addition to the service UUID. */
-    val DEVICE_NAMES = listOf("Omi", "OMI Glass")
 }
 
 /** Command byte written to [OmiBleUuids.PHOTO_CONTROL] to request a single photo. */

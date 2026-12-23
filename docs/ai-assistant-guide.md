@@ -48,7 +48,7 @@ Write your app logic once against these APIs, and it runs on all supported glass
 | Brilliant Labs Frame | `GlassesModel.FRAME` | Yes | No | Yes | No | Yes | No | Tap | No | Working integration uses the source/CLI flow with the embedded Flutter module |
 | RayNeo x2 validated / x3 Pro untested | `GlassesModel.RAYNEO` | Yes | Yes, JPEG | Yes | Yes | Yes | Yes (raw) | No | Yes, on-device Android battery | On-glasses Android runtime |
 | INMO Air3 | `GlassesModel.INMO` | Yes | Yes, JPEG | Yes | Yes | Yes | Yes (raw/encoded bytes) | Tap + long press, when the host Activity forwards key events | Yes, on-device Android battery | On-glasses Android runtime; hardware validation pending |
-| Omi Glass | `GlassesModel.OMI` | No | No | No | No | Yes | No | Tap, when button service is discovered | Yes, when standard BLE Battery Service is discovered | Audio-focused BLE adapter; legacy firmware may emit long-press events without advertising long-press capability |
+| Omi Glass | `GlassesModel.OMI` | Yes, when the photo service is discovered | No | No | No | Yes | No | Tap, when button service is discovered | Yes, when standard BLE Battery Service is discovered | BLE adapter; legacy firmware may emit long-press events without advertising long-press capability |
 | Even Realities G1 | `GlassesModel.EVEN` | No | No | Yes | No | Yes (LC3 passthrough) | No | Tap + long press | No | Dual-BLE Android + iOS adapter; hardware validation pending; battery packet evidence is not yet sufficient for a unified event |
 | Simulator (Emulator) | `GlassesModel.SIMULATOR` | Yes (webcam/video) | Yes, JPEG | Yes | Yes on Android simulator | Yes on Android simulator | Yes (TTS + raw) | Synthetic tap + long press | Synthetic battery | Local development without glasses hardware |
 
@@ -642,7 +642,7 @@ Relevant new-device capability profiles:
 - INMO Air3: camera, JPEG video stream, text/image display, PCM microphone, raw/encoded audio playback, on-device Android battery events, and tap/long-press events through host key forwarding.
 - RayNeo runtime: camera, JPEG video stream, text/image display, PCM microphone, raw/encoded audio playback, and on-device Android battery events; no input events.
 - Simulator: camera/webcam or local-video JPEG video stream, text/image display, PCM microphone, audio playback, synthetic input events, and synthetic battery events.
-- Omi: microphone plus battery events when the connected device exposes the standard BLE Battery Service; tap events only when it exposes the Omi button service. Legacy firmware may emit long-press events, but `supportsLongPressEvents` stays false because current firmware consumes long holds for power-off.
+- Omi: microphone; photos when the connected device exposes the Omi photo service; battery events when the connected device exposes the standard BLE Battery Service; tap events only when it exposes the Omi button service. Legacy firmware may emit long-press events, but `supportsLongPressEvents` stays false because current firmware consumes long holds for power-off.
 - Meta iOS: camera and Bluetooth HFP microphone; no display, speaker, or tap events.
 
 ### 5.9 Events

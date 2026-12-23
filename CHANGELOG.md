@@ -26,10 +26,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `xgglass-device-meta` is now built for JVM 11, as Meta's own library is.
 - Upgraded Rokid CXR-M from 1.0.4 to 1.2.2, including the new audio/callback APIs
   and 16 KB-aligned vendor native libraries. Real-glasses validation remains required.
-- Updated CameraX to 1.6.2, AppCompat to 1.8.0, Tink Android to 1.23.0, and MockK
-  to 1.14.11. Frame's existing Git dependencies now have explicit commit pins.
+- Updated CameraX to 1.6.2, AppCompat to 1.8.0, Tink Android to 1.24.0, and MockK
+  to 1.14.13. Frame's existing Git dependencies now have explicit commit pins.
 - Made Ruff's version and rule set explicit so CI does not change when upstream
   defaults change. Meta Android compilation now also runs on PRs with package access.
+- `disconnect()` now ends a `connect()` that is still running, on Omi, Even G1, Frame,
+  Rokid, and Meta for Android. That `connect()` fails with `GlassesError.NotConnected`.
+- `PlayAudioOptions.interrupt`, which is on by default, now also stops PCM clips. The
+  interrupted `playAudio()` call returns an error. `disconnect()` stops PCM clips too.
+- An Omi photo with a missing Bluetooth chunk now fails instead of returning a damaged JPEG.
+- Rokid and simulator timeouts are now reported as `GlassesError.Timeout`.
+- RayNeo's `connectTimeoutMs` covers only connecting. Copying and installing a large APK
+  no longer has to finish within the same 30 seconds.
+- Android XR reports only the capabilities for which a bridge is provided.
+- Generated apps release the glasses when their Activity is destroyed, for example on rotation.
+- Removed the unused `SimDisplayActivity` from `xgglass-device-simulator`.
 
 ### Fixed
 
@@ -45,6 +56,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Omi and Even G1 can find devices on Android 12+ in apps that depend on only that adapter.
 - `xg-glass run --sim` no longer leaves the project in simulator mode. If an older CLI
   already did, set `XG_SIMULATOR` back to `"false"` in `app/build.gradle.kts`.
+- `DisplayMode.APPEND` now appends on Even G1 and Frame instead of replacing the text.
+- Omi and Even G1 always close their Bluetooth links when a connect fails, is cancelled,
+  or is followed by `disconnect()`; a link that drops during setup is reported at once.
+- Frame can connect again after `disconnect()`, and calls made while it is disconnected
+  fail instead of waiting forever.
+- Stopping a microphone always delivers the end-of-stream chunk on Omi.
+- The first RayNeo install from a new phone now shows the ADB prompt on the glasses and
+  continues once it is accepted. Installs can be cancelled, no longer hang when the
+  glasses go silent, accept any APK file name, and remove the pushed APK afterwards.
+- Meta no longer records from the phone's microphone when the glasses disconnect while the
+  microphone is starting (Android), and reads the microphone format only once the glasses
+  are the active input (iOS).
+- A camera timeout no longer ends a simulator video stream without an end-of-stream frame.
+- CLI: setup keeps the Java, Android SDK, and Flutter entries it wrote to `~/.zshrc` before;
+  `variant` and `module` in `xg-glass.yaml` are used; Flutter is only downloaded for apps
+  that include Frame; absolute SDK paths and Rokid environment variables work in generated apps.
 - Changing the app entry class now also updates the generated RayNeo glasses app.
 - `MetaMockDeviceRig.enable()` works in apps that have not configured Meta DAT themselves.
 - Fixed Swift `DeviceCapabilities` construction/copy calls in the Meta adapter and

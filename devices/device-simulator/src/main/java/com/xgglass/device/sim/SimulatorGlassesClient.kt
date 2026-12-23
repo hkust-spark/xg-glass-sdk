@@ -40,6 +40,7 @@ import com.xgglass.core.VideoFrame
 import com.xgglass.core.VideoFrameEncoding
 import com.xgglass.core.VideoStreamOptions
 import com.xgglass.core.VideoStreamSession
+import com.xgglass.core.android.PcmPlayback
 import com.xgglass.core.android.openAndroidMicrophone
 import com.xgglass.core.android.playEncodedViaMediaPlayer
 import com.xgglass.core.android.stopEncodedPlayback
@@ -58,7 +59,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -131,6 +131,7 @@ class SimulatorGlassesClient(
     @Volatile private var activeVideoJob: Job? = null
     @Volatile private var tts: TextToSpeech? = null
     @Volatile private var activePlayer: MediaPlayer? = null
+    private val pcmPlayback = PcmPlayback()
 
     // ── Video-file playback state (used when videoPath != null) ────────
     /** The retriever used to extract frames from the video file. */
@@ -175,6 +176,7 @@ class SimulatorGlassesClient(
         try { activeMic?.stop() } catch (_: Exception) {}
         activeMic = null
         stopEncodedPlayback(activePlayer)
+        pcmPlayback.stop()
         activePlayer = null
         try { tts?.stop() } catch (_: Exception) {}
         try { tts?.shutdown() } catch (_: Exception) {}
@@ -229,7 +231,7 @@ class SimulatorGlassesClient(
                 "sim_capture_${System.currentTimeMillis()}_${UUID.randomUUID()}.jpg",
             )
 
-            val r = withTimeout(options.timeoutMs) {
+            val r = withTimeoutOrNull(options.timeoutMs) {
                 suspendCancellableCoroutine<Result<CapturedImage>> { cont ->
                     val out = ImageCapture.OutputFileOptions.Builder(cacheFile).build()
                     val executor = ContextCompat.getMainExecutor(activity)
@@ -267,7 +269,7 @@ class SimulatorGlassesClient(
                         }
                     )
                 }
-            }
+            } ?: Result.failure(GlassesError.Timeout("capturePhoto"))
 
             emitLog("Simulator: capturePhoto => ${r.isSuccess}")
             r
@@ -445,6 +447,7 @@ class SimulatorGlassesClient(
         return try {
             if (options.interrupt) {
                 stopEncodedPlayback(activePlayer)
+                pcmPlayback.stop()
                 activePlayer = null
             }
 
@@ -471,6 +474,7 @@ class SimulatorGlassesClient(
             format = pcm,
             usageAttributes = AudioAttributes.USAGE_MEDIA,
             interrupt = false,
+            playback = pcmPlayback,
             unsupportedOpusMessage = "Simulator playAudio: OPUS not supported",
             uninitializedMessage = "Simulator AudioTrack not initialized",
         ).getOrThrow()

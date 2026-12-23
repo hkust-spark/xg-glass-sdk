@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -55,6 +58,9 @@ jobs:
             :device-inmo-runtime:compileDebugKotlin \
             :device-android-xr:compileDebugKotlin \
             :device-frame-flutter:compileDebugKotlin \
+            :device-simulator:testDebugUnitTest \
+            :device-frame-flutter:testDebugUnitTest \
+            :device-rayneo-installer:testDebugUnitTest \
             :device-inmo-runtime:testDebugUnitTest \
             :device-rayneo-runtime:testDebugUnitTest \
             :device-rokid:testDebugUnitTest \

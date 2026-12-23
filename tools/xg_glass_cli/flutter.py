@@ -19,7 +19,8 @@ _PINNED_FLUTTER_VERSION = "3.44.4"
 
 def _ensure_flutter_module_ready(project: Path, cfg: XgConfig, *, needs_frame: bool | None = None) -> None:
     """
-    Ensure the embedded Flutter module has a valid `.dart_tool/package_config.json`.
+    Ensure the embedded Flutter module has a valid `.dart_tool/package_config.json`
+    and a built AAR. Does nothing when Frame is not selected: only Frame uses Flutter.
 
     The Gradle Flutter plugin may fail with:
       "<module>/.dart_tool/package_config.json does not exist"
@@ -36,13 +37,15 @@ def _ensure_flutter_module_ready(project: Path, cfg: XgConfig, *, needs_frame: b
     # Flutter module Gradle plugin can locate the Android SDK.
     _ensure_sdk_local_properties(sdk)
 
+    if not (_config_needs_frame(cfg) if needs_frame is None else needs_frame):
+        return
+
     fm = sdk / "third_party" / "frame" / "frame_module"
     pubspec = fm / "pubspec.yaml"
     if not pubspec.exists():
         return
 
     pkg_config = fm / ".dart_tool" / "package_config.json"
-    build_frame_aar = _config_needs_frame(cfg) if needs_frame is None else needs_frame
 
     # If an old cache references a previous directory layout, wipe it.
     if pkg_config.exists():
@@ -73,9 +76,8 @@ def _ensure_flutter_module_ready(project: Path, cfg: XgConfig, *, needs_frame: b
                 f"Please run `flutter pub get` manually in: {fm}"
             )
 
-    if build_frame_aar:
-        flutter = flutter or _ensure_flutter_cmd(fm)
-        _ensure_frame_flutter_aar(fm, flutter)
+    flutter = flutter or _ensure_flutter_cmd(fm)
+    _ensure_frame_flutter_aar(fm, flutter)
 
 
 def _ensure_flutter_cmd(fm: Path) -> str:

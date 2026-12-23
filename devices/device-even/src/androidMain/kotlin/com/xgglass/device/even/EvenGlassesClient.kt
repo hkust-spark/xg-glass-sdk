@@ -26,6 +26,7 @@ import com.xgglass.core.CaptureOptions
 import com.xgglass.core.CapturedImage
 import com.xgglass.core.ConnectionState
 import com.xgglass.core.DeviceCapabilities
+import com.xgglass.core.DisplayMode
 import com.xgglass.core.DisplayOptions
 import com.xgglass.core.GlassesError
 import com.xgglass.core.GlassesEvent
@@ -48,6 +49,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -113,6 +115,10 @@ class EvenGlassesClient(
 
     @Volatile
     private var microphoneSession: PushMicrophoneSession? = null
+
+    /** The text on the glasses, which [DisplayMode.APPEND] continues. */
+    @Volatile
+    private var shownText = ""
 
     @Volatile
     private var heartbeatJob: Job? = null
@@ -206,14 +212,14 @@ class EvenGlassesClient(
     override fun mapConnectError(error: Exception): GlassesError =
         (error as? GlassesError) ?: GlassesError.Transport("Even G1 connect failed: ${error.message}", error)
 
-    override suspend fun disconnect() {
+    // Teardown must finish even if the caller is cancelled, or both GATT links would stay open.
+    override suspend fun disconnect() = withContext(NonCancellable) {
+        abortConnect()
         val disconnectCancellation = CancellationException("Even G1 connect cancelled by disconnect")
         try {
             val current = microphoneSession
             current?.stop()
             stopMicrophoneOnRight(current)
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (e: Exception) {
             emitLog("Even G1: microphone stop during disconnect failed: ${e.message}")
         }
@@ -234,33 +240,31 @@ class EvenGlassesClient(
             return Result.failure(GlassesError.PermissionDenied)
         }
 
+        val append = options.mode == DisplayMode.APPEND
         var attemptedDisplayPacket = false
         return try {
             if (text.isEmpty()) {
-                sendCommandBoth(EvenClearScreenProtocol.frame(), ::isGenericAck)
+                if (append) return Result.success(Unit)
+                commandMutex.withLock {
+                    sendCommandBothUnlocked(EvenClearScreenProtocol.frame(), ::isGenericAck)
+                    shownText = ""
+                }
                 return Result.success(Unit)
             }
 
-            val rawPages = EvenTextProtocol.validatedDisplayPages(text).ifEmpty { listOf(text) }
             val sync = textSequence.getAndIncrement() and 0xFF
-            commandMutex.withLock {
-                rawPages.forEachIndexed { index, pageText ->
-                    val packets = EvenTextProtocol.packets(
-                        page = EvenTextPage(
-                            text = pageText,
-                            currentPage = index + 1,
-                            totalPages = rawPages.size,
-                            screenStatus = EvenTextProtocol.screenStatus(EvenTextStatus.TEXT_SHOW),
-                        ),
-                        syncSequence = sync,
-                    )
-                    for (packet in packets) {
+            val pageCount = commandMutex.withLock {
+                val update = EvenTextProtocol.displayUpdate(shownText, text, append)
+                for (page in update.pages) {
+                    for (packet in EvenTextProtocol.packets(page, syncSequence = sync)) {
                         attemptedDisplayPacket = true
                         sendCommandBothUnlocked(packet, ::isGenericAck)
                     }
                 }
+                shownText = update.fullText
+                update.pages.size
             }
-            emitLog("Even G1: display sent ${text.length} chars across ${rawPages.size} page(s)")
+            emitLog("Even G1: display sent ${text.length} chars across $pageCount page(s)")
             Result.success(Unit)
         } catch (ce: CancellationException) {
             throw ce
@@ -767,6 +771,7 @@ class EvenGlassesClient(
 
     private fun closeConnections(error: Exception = GlassesError.Transport("Even G1 connection closed")) {
         stopHeartbeat()
+        shownText = ""
         activeScan?.fail(error)
         val connections = snapshotConnections()
         leftArm = null
@@ -1049,11 +1054,10 @@ class EvenGlassesClient(
     )
 
     companion object {
-        private const val TAG = "EvenGlassesClient"
         private const val COMMAND_TIMEOUT_MS = 2_000L
         private const val MTU_TIMEOUT_MS = 2_000L
         // Source: official Android setup requests MTU 251 before the initial packet;
-        // /tmp/even-ref/EvenDemoApp/android/.../BleManager.kt line 281.
+        // EvenDemoApp/android/.../BleManager.kt line 281.
         private const val REQUESTED_MTU = 251
         // Transport threshold: 200-byte app payload plus the 3-byte ATT header, not a protocol byte.
         private const val MIN_DISPLAY_MIC_MTU = 203

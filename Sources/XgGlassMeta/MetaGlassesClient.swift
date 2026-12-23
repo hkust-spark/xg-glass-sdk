@@ -301,6 +301,10 @@ public final class MetaGlassesClient: BaseGlassesClient {
         defer { isStartingMicrophone = false }
 
         try await ensureMicrophonePermission()
+        // The permission prompt can stay open for long; the glasses may be gone by now.
+        guard _state.value is ConnectionState.Connected else {
+            throw GlassesError.NotConnected.shared.asError()
+        }
 
         let audioSession = AVAudioSession.sharedInstance()
         try audioSession.setCategory(
@@ -310,6 +314,19 @@ public final class MetaGlassesClient: BaseGlassesClient {
         )
         preferBluetoothHfpInput(audioSession, phase: "before activation")
 
+        try audioSession.setActive(true)
+        var started = false
+        defer {
+            if !started {
+                deactivateAudioSession(audioSession, context: "microphone start failure")
+            }
+        }
+        // iOS may only honor the preferred HFP input after activation; re-apply
+        // and log failures so fallback-to-phone routing is diagnosable.
+        preferBluetoothHfpInput(audioSession, phase: "after activation")
+
+        // Only now does the engine report the format of the glasses' microphone. Before activation
+        // it is the phone's, and installTap crashes on a format that does not match the input.
         let captureEngine = AVAudioEngine()
         let inputFormat = captureEngine.inputNode.inputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -333,11 +350,6 @@ public final class MetaGlassesClient: BaseGlassesClient {
             owner: self
         )
 
-        try audioSession.setActive(true)
-        // iOS may only honor the preferred HFP input after activation; re-apply
-        // and log failures so fallback-to-phone routing is diagnosable.
-        preferBluetoothHfpInput(audioSession, phase: "after activation")
-
         let routeInputs = audioSession.currentRoute.inputs.map {
             MetaBluetoothHfpAudioPolicy.RouteInput(
                 portType: $0.portType.rawValue,
@@ -350,7 +362,6 @@ public final class MetaGlassesClient: BaseGlassesClient {
             capture.pinRoute(uid: uid, portName: portName)
             emitLog(message: "Meta: microphone route active over Bluetooth HFP input '\(portName)' (uid=\(uid))")
         case .rejected(let reason):
-            deactivateAudioSession(audioSession, context: "route rejection")
             throw GlassesError.Transport(detail: reason, cause: nil).asError()
         }
 
@@ -358,10 +369,10 @@ public final class MetaGlassesClient: BaseGlassesClient {
             try capture.start()
         } catch {
             capture.stop(emitEndOfStream: false)
-            deactivateAudioSession(audioSession, context: "capture start failure")
             throw error
         }
 
+        started = true
         activeMic = sink
         activeMicCapture = capture
         emitLog(

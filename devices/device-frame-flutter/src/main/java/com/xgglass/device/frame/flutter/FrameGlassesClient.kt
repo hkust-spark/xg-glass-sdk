@@ -13,14 +13,15 @@ import com.xgglass.core.MicrophoneOptions
 import com.xgglass.core.MicrophoneSession
 import com.xgglass.core.PlayAudioOptions
 import com.xgglass.core.PushMicrophoneSession
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Frame implementation backed by a host-provided [FrameFlutterBridge].
@@ -101,18 +102,17 @@ class FrameGlassesClient(
 
     override suspend fun disconnect() {
         disconnectInFlight = true
+        abortConnect()
         try {
-            bridge.disconnect()
-        } finally {
-            try {
-                stopActiveMicrophone(notifyBridge = true)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-            } finally {
-                _state.value = ConnectionState.Disconnected
-                disconnectInFlight = false
+            // Teardown must finish even if the caller is cancelled, or the glasses stay connected.
+            withContext(NonCancellable) {
+                // Before bridge.disconnect(), after which a bridge can no longer answer calls.
+                runCatching { stopActiveMicrophone(notifyBridge = true) }
+                bridge.disconnect()
             }
+        } finally {
+            _state.value = ConnectionState.Disconnected
+            disconnectInFlight = false
         }
     }
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from xg_glass_cli import adb, commands
+from xg_glass_cli import adb, cli, commands
 from xg_glass_cli.constants import DEFAULT_CONFIG_FILE, _DEVICE_VIDEO_PATH
 
 
@@ -406,3 +406,24 @@ def _run_args(
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [([], ":phone:assembleRelease"), (["--variant", "debug", "--module", "app"], ":app:assembleDebug")],
+)
+def test_build_uses_variant_and_module_from_config_unless_overridden(monkeypatch, tmp_path, flags, expected) -> None:
+    _write(tmp_path / DEFAULT_CONFIG_FILE, 'variant: "release"\nmodule: "phone"\n')
+    ran = []
+    monkeypatch.setattr(commands, "_run", lambda cmd, **_kwargs: ran.append(cmd))
+    monkeypatch.setattr(commands, "_persist_env", lambda **_kwargs: None)
+    monkeypatch.setattr(commands, "_ensure_flutter_executables", lambda: None)
+    monkeypatch.setattr(commands, "_gradlew_path", lambda project: project / "gradlew")
+    monkeypatch.setattr(commands, "_ensure_java_runtime", lambda _env: None)
+    monkeypatch.setattr(commands, "_resolve_android_sdk", lambda: None)
+    monkeypatch.setattr(commands, "_ensure_flutter_module_ready", lambda _project, _cfg: None)
+    monkeypatch.setattr(commands, "_find_flutter_cmd", lambda: None)
+
+    assert cli.main(["build", "--project", str(tmp_path), *flags]) == 0
+
+    assert ran[-1][-1] == expected
