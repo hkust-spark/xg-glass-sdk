@@ -36,7 +36,7 @@ The Android Studio JBR path used by maintainers on this Mac is `/Applications/An
 
 ## Optional Device Gates
 
-- Meta Android depends on Meta DAT artifacts hosted on GitHub Packages. If you have access, put a GitHub token with `read:packages` in `~/.gradle/gradle.properties` as `github_token=...`. Without the token, the Gradle settings auto-exclude `:device-meta`.
+- Meta Android uses the Meta DAT artifacts from Maven Central. No token is needed.
 - Frame embedded Android work needs Flutter because the runtime uses Flutter add-to-app. Maven consumers get the Frame bridge API; the current working Frame integration uses the source/CLI flow.
 - RayNeo host builds need the vendor AARs described in `third_party/rayneo/aar/README.md`.
 
@@ -115,7 +115,7 @@ Start with the porting guide: [Adding a Device Adapter](docs/adding-a-device-ada
 
 Before starting an iOS adapter, also read `docs/ios-device-support.md`. Open BLE or public vendor SDKs are candidates; Wi-Fi Direct, adb-only flows, or closed licensed transports may be platform-gated.
 
-Community device contributions are welcome. Good starter tasks are tagged with the [good first issue](https://github.com/hkust-spark/xg-glass-sdk/labels/good%20first%20issue) label. If you can validate hardware, join the call-for-testers thread: https://github.com/hkust-spark/xg-glass-sdk/issues/63.
+Community device contributions are welcome. If you can validate hardware, join the call-for-testers thread: https://github.com/hkust-spark/xg-glass-sdk/issues/63.
 
 For a new device proposal, include:
 
