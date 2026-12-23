@@ -228,7 +228,7 @@ class OmiIosGlassesClient(
                     }
                     val format = OmiAudioCodec.format(packet)
                     setAudioNotifications(currentPeripheral, audio, true)
-                    if (peripheral !== currentPeripheral || _state.value !is ConnectionState.Connected) {
+                    if (peripheral != currentPeripheral || _state.value !is ConnectionState.Connected) {
                         throw GlassesError.NotConnected
                     }
                     val session = OmiMicrophoneSession(format)
@@ -565,9 +565,11 @@ class OmiIosGlassesClient(
         }
     }
 
+    // Compare CoreBluetooth objects with == (isEqual:), never ===. Kotlin/Native may hand each
+    // callback a new wrapper around the same Objective-C object.
     private inner class OmiBleDelegate : NSObject(), CBCentralManagerDelegateProtocol, CBPeripheralDelegateProtocol {
         override fun centralManagerDidUpdateState(central: CBCentralManager) {
-            if (central !== centralManager) return
+            if (central != centralManager) return
             handleCentralState(central)
         }
 
@@ -577,7 +579,7 @@ class OmiIosGlassesClient(
             advertisementData: Map<Any?, *>,
             RSSI: NSNumber,
         ) {
-            if (central !== centralManager || connectContinuation == null) return
+            if (central != centralManager || connectContinuation == null) return
             emitLog("Omi iOS: discovered ${didDiscoverPeripheral.name ?: "Omi peripheral"}")
             peripheral = didDiscoverPeripheral
             didDiscoverPeripheral.delegate = this
@@ -589,7 +591,7 @@ class OmiIosGlassesClient(
             central: CBCentralManager,
             didConnectPeripheral: CBPeripheral,
         ) {
-            if (central !== centralManager || didConnectPeripheral !== peripheral || connectContinuation == null) return
+            if (central != centralManager || didConnectPeripheral != peripheral || connectContinuation == null) return
             emitLog("Omi iOS: connected, discovering services")
             peripheral = didConnectPeripheral
             didConnectPeripheral.delegate = this
@@ -609,7 +611,7 @@ class OmiIosGlassesClient(
             didFailToConnectPeripheral: CBPeripheral,
             error: NSError?,
         ) {
-            if (central !== centralManager || didFailToConnectPeripheral !== peripheral || connectContinuation == null) return
+            if (central != centralManager || didFailToConnectPeripheral != peripheral || connectContinuation == null) return
             failConnect(error.toTransportError("Omi connect failed"))
         }
 
@@ -619,7 +621,7 @@ class OmiIosGlassesClient(
             didDisconnectPeripheral: CBPeripheral,
             error: NSError?,
         ) {
-            if (didDisconnectPeripheral !== peripheral) return
+            if (didDisconnectPeripheral != peripheral) return
             if (connectContinuation != null) {
                 failConnect(error.toTransportError("Omi disconnected during connect"))
                 return
@@ -634,7 +636,7 @@ class OmiIosGlassesClient(
         }
 
         override fun peripheral(peripheral: CBPeripheral, didDiscoverServices: NSError?) {
-            if (peripheral !== this@OmiIosGlassesClient.peripheral) return
+            if (peripheral != this@OmiIosGlassesClient.peripheral) return
             if (didDiscoverServices != null) {
                 failConnect(didDiscoverServices.toTransportError("Omi service discovery failed"))
                 return
@@ -669,7 +671,7 @@ class OmiIosGlassesClient(
             didDiscoverCharacteristicsForService: CBService,
             error: NSError?,
         ) {
-            if (peripheral !== this@OmiIosGlassesClient.peripheral) return
+            if (peripheral != this@OmiIosGlassesClient.peripheral) return
             if (error != null) {
                 failConnect(error.toTransportError("Omi characteristic discovery failed"))
                 return
@@ -729,7 +731,7 @@ class OmiIosGlassesClient(
             didUpdateValueForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (peripheral !== this@OmiIosGlassesClient.peripheral) return
+            if (peripheral != this@OmiIosGlassesClient.peripheral) return
             if (didUpdateValueForCharacteristic.matches(OmiBleUuids.AUDIO_CODEC)) {
                 val continuation = audioCodecContinuation ?: return
                 audioCodecContinuation = null
@@ -776,7 +778,7 @@ class OmiIosGlassesClient(
 
         @ObjCSignatureOverride
         override fun peripheral(peripheral: CBPeripheral, didWriteValueForCharacteristic: CBCharacteristic, error: NSError?) {
-            if (peripheral !== this@OmiIosGlassesClient.peripheral) return
+            if (peripheral != this@OmiIosGlassesClient.peripheral) return
             if (didWriteValueForCharacteristic.matches(OmiBleUuids.TIME_SYNC_WRITE) && timeSyncWritePending) {
                 timeSyncWritePending = false
                 if (error == null) emitLog("Omi iOS: time sync confirmed")
@@ -793,7 +795,7 @@ class OmiIosGlassesClient(
             didUpdateNotificationStateForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (peripheral !== this@OmiIosGlassesClient.peripheral) return
+            if (peripheral != this@OmiIosGlassesClient.peripheral) return
             if (didUpdateNotificationStateForCharacteristic.matches(OmiBleUuids.AUDIO_DATA)) {
                 val continuation = audioNotifyContinuation
                 audioNotifyContinuation = null
