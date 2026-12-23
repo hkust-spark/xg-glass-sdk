@@ -95,37 +95,9 @@ dependencies {
 
 #### Meta opt-in for Android
 
-Meta is intentionally separate from `xgglass-universal`. Add `xgglass-device-meta` and Meta's GitHub Packages repository, then provide a GitHub username and token with `read:packages` scope.
-
-```properties
-# ~/.gradle/gradle.properties
-github_user=YOUR_GITHUB_USERNAME
-github_token=ghp_xxxxxxxxxxxxx
-```
+Meta is intentionally separate from `xgglass-universal`. Add `xgglass-device-meta` next to it. The Meta DAT SDK is on Maven Central, so no extra repository or token is needed.
 
 ```kotlin
-// settings.gradle.kts
-val metaGithubUser = providers.gradleProperty("github_user").orNull
-    ?: providers.environmentVariable("GITHUB_ACTOR").orNull
-    ?: ""
-val metaGithubToken = providers.gradleProperty("github_token").orNull
-    ?: providers.environmentVariable("GITHUB_TOKEN").orNull
-    ?: ""
-
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-        maven {
-            url = uri("https://maven.pkg.github.com/facebook/meta-wearables-dat-android")
-            credentials {
-                username = metaGithubUser
-                password = metaGithubToken
-            }
-        }
-    }
-}
-
 // your app module's build.gradle.kts
 dependencies {
     implementation("io.github.hkust-spark:xgglass-device-meta:0.3.0")
@@ -202,7 +174,7 @@ Valid values are `rokid`, `rayneo`, `meta`, `frame`, `omi`, `even`, `inmo`, `sim
 | Channel | Works from the channel | Notes |
 | --- | --- | --- |
 | Android Maven `xgglass-universal` | Rokid, RayNeo, INMO Air3, Simulator, Omi, Even Realities G1, Frame bridge API | Frame is only the bridge API from Maven; a working Frame integration needs the source/CLI flow because the embedded Flutter module is not published. INMO Air3 and Even G1 hardware validation are pending; other hardware validation varies by device. |
-| Android Maven `xgglass-device-meta` | Meta | Opt-in artifact. Requires Meta's GitHub Packages repository and a GitHub token with `read:packages`. |
+| Android Maven `xgglass-device-meta` | Meta | Opt-in artifact. Requires minSdk 29. |
 | iOS Swift Package | Simulator, Omi, Even Realities G1, Meta | Frame is sample-only through Flutter add-to-app. Even G1 and Meta HFP microphone hardware validation are pending. Rokid and RayNeo are not available on iOS today; see [iOS device support](./docs/ios-device-support.md). |
 | CLI/source flow | Android generated projects, Simulator, and current Frame integration | Use this path for Frame today. The template wires `device-frame-embedded` and the Flutter module from the SDK checkout. |
 

@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Meta DAT for Android now resolves from Maven Central, where Meta moved it. The old
+  GitHub Packages location no longer serves it, so source builds and generated apps
+  with Meta had stopped building. No GitHub token is needed any more. Generated
+  all-device apps now always include Meta and use minSdk 29; apps created with
+  `--devices` use minSdk 29 only when Meta is selected.
 - **Breaking (next minor release):** Meta DAT is now 0.9.0 on Android and iOS.
   The Swift Package and iOS sample now require iOS 17.2. Camera access uses DAT's
   camera capability and its lifetime controls; applications must use DAT App Model.
