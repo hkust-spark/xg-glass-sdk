@@ -40,14 +40,7 @@ jobs:
           rm -rf third_party/frame/frame_module/.android
 
       - name: Generate Dokka HTML
-        env:
-          META_PACKAGES_TOKEN: ${{ secrets.META_PACKAGES_TOKEN }}
-        run: |
-          if [ -z "$META_PACKAGES_TOKEN" ]; then
-            echo "::error::META_PACKAGES_TOKEN is required so Pages docs include xgglass-device-meta."
-            exit 1
-          fi
-          ./gradlew --console=plain -Pgithub_token="${META_PACKAGES_TOKEN}" :dokkaGeneratePublicationHtml
+        run: ./gradlew --console=plain :dokkaGeneratePublicationHtml
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

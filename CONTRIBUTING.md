@@ -24,19 +24,19 @@ For the full simulator smoke path used by nightly CI, run `scripts/sim-e2e.sh`; 
 
 Use the current checked-in toolchain:
 
-- Gradle wrapper: `9.3.1`.
-- Android Gradle Plugin: `9.1.1`.
+- Gradle wrapper: `9.6.1`.
+- Android Gradle Plugin: `9.2.1`.
 - Kotlin Gradle plugin: `2.4.0`.
 - Android compileSdk: `36`; minSdk: `28`, except Meta and the RayNeo glasses host require minSdk `29`.
 - JDK 17 or newer. The Android Studio bundled JBR is known to work.
 - Python 3.9+ for the CLI.
-- macOS plus Xcode 15.4+ for iOS/Kotlin and Swift Package work.
+- macOS plus Xcode 26.4+ for iOS/Kotlin and Swift Package work.
 
 The Android Studio JBR path used by maintainers on this Mac is `/Applications/Android Studio.app/Contents/jbr/Contents/Home`.
 
 ## Optional Device Gates
 
-- Meta Android depends on Meta DAT artifacts hosted on GitHub Packages. If you have access, put a GitHub token with `read:packages` in `~/.gradle/gradle.properties` as `github_token=...`. Without the token, the Gradle settings auto-exclude `:device-meta`.
+- Meta Android uses the Meta DAT artifacts from Maven Central. No token is needed.
 - Frame embedded Android work needs Flutter because the runtime uses Flutter add-to-app. Maven consumers get the Frame bridge API; the current working Frame integration uses the source/CLI flow.
 - RayNeo host builds need the vendor AARs described in `third_party/rayneo/aar/README.md`.
 
@@ -62,6 +62,9 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
     :device-android-xr:compileDebugKotlin \
     :device-frame-flutter:compileDebugKotlin \
     :device-inmo-runtime:testDebugUnitTest \
+    :device-rayneo-runtime:testDebugUnitTest \
+    :device-rokid:testDebugUnitTest \
+    :device-omi:testDebugUnitTest \
     :device-even:testAndroidHostTest \
     :app-contract:testAndroidHostTest \
     :core-android:testDebugUnitTest \
@@ -78,6 +81,11 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
     :device-omi-ios:iosSimulatorArm64Test \
     :app-contract:assembleXgGlassKitXCFramework
 ```
+
+Then run `bash scripts/test-swift-operations.sh` and
+`bash scripts/check-swift-package.sh` to verify the Swift adapters against the
+current Kotlin binary. Kotlin-only compilation cannot detect Swift API drift.
+Run `./gradlew :build-logic:test` for RayNeo host SDK upgrade/checksum regressions.
 
 CLI install, tests, and smoke checks:
 
@@ -107,7 +115,7 @@ Start with the porting guide: [Adding a Device Adapter](docs/adding-a-device-ada
 
 Before starting an iOS adapter, also read `docs/ios-device-support.md`. Open BLE or public vendor SDKs are candidates; Wi-Fi Direct, adb-only flows, or closed licensed transports may be platform-gated.
 
-Community device contributions are welcome. Good starter tasks are tagged with the [good first issue](https://github.com/hkust-spark/xg-glass-sdk/labels/good%20first%20issue) label. If you can validate hardware, join the call-for-testers thread: https://github.com/hkust-spark/xg-glass-sdk/issues/63.
+Community device contributions are welcome. If you can validate hardware, join the call-for-testers thread: https://github.com/hkust-spark/xg-glass-sdk/issues/63.
 
 For a new device proposal, include:
 

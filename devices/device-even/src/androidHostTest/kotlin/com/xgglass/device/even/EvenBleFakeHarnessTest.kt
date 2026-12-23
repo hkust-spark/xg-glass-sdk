@@ -8,15 +8,18 @@ import com.xgglass.core.GlassesError
 import com.xgglass.core.GlassesEvent
 import io.mockk.unmockkAll
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import java.util.concurrent.CountDownLatch
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -158,6 +161,64 @@ class EvenBleFakeHarnessTest {
         assertTrue(client.capabilities.supportsTapEvents)
         assertTrue(client.capabilities.supportsLongPressEvents)
     }
+
+    @Test
+    fun restartedMicrophoneStaysOnAndDeliversAudio() = runBlocking<Unit> {
+        val fake = FakeEvenBlePeripherals()
+        val client = EvenGlassesClient(fake.context)
+        try {
+            assertTrue(connectThroughServices(client, fake).isSuccess)
+            val acks = launch(Dispatchers.Default) { ackEveryCommand(fake) }
+            client.startMicrophone().getOrThrow()
+
+            // Starting again also stops the first session, whose own disable command runs on
+            // Dispatchers.IO. Keep that pool busy so it queues behind the restart: the order that
+            // used to silence the new session.
+            val releaseIo = CountDownLatch(1)
+            repeat(maxOf(64, Runtime.getRuntime().availableProcessors())) {
+                launch(Dispatchers.IO) { releaseIo.await() }
+            }
+            val opsBefore = fake.recordedOps().size
+            val restarted = async { client.startMicrophone() }
+            try {
+                fake.awaitCommandWrite(EvenArm.RIGHT, EvenMicProtocol.CONTROL_COMMAND, afterIndex = opsBefore)
+            } finally {
+                releaseIo.countDown()
+            }
+            val second = restarted.await().getOrThrow()
+            delay(300)
+
+            val lastControl = fake.recordedOps()
+                .filterIsInstance<FakeEvenBlePeripherals.CharacteristicWrite>()
+                .last { it.command == EvenMicProtocol.CONTROL_COMMAND }
+            assertEquals(EvenMicProtocol.MIC_ENABLE, lastControl.value[1].toInt())
+            val chunk = async(start = CoroutineStart.UNDISPATCHED) { second.audio.first() }
+            fake.notifyCharacteristic(EvenArm.RIGHT, micNotification())
+            assertFalse(withTimeout(5_000) { chunk.await() }.endOfStream)
+            acks.cancelAndJoin()
+        } finally {
+            disconnectQuietly(client)
+        }
+    }
+
+    /** Acks with a small delay, so commands issued close together really do queue up. */
+    private suspend fun ackEveryCommand(fake: FakeEvenBlePeripherals) {
+        var next = 0
+        while (true) {
+            val ops = fake.recordedOps()
+            while (next < ops.size) {
+                val op = ops[next++]
+                if (op is FakeEvenBlePeripherals.CharacteristicWrite) {
+                    delay(100)
+                    fake.ackCommandWrite(op)
+                }
+            }
+            delay(5)
+        }
+    }
+
+    private fun micNotification(): ByteArray =
+        ByteArray(EvenMicProtocol.NOTIFICATION_SIZE).also { it[0] = EvenMicProtocol.DATA_COMMAND.toByte() }
 
     private suspend fun connectThroughServices(
         client: EvenGlassesClient,

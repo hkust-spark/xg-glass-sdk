@@ -21,7 +21,6 @@ import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
-import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
@@ -60,6 +59,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
 import platform.Foundation.NSThread
+import platform.Foundation.create
 import platform.darwin.NSObject
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
@@ -196,8 +196,9 @@ class EvenIosGlassesClient(
         withContext(Dispatchers.Main) {
             val disconnectCancellation = CancellationException("Even G1 iOS connect cancelled by disconnect")
             try {
-                microphoneSession?.stop()
-                stopMicrophoneOnRight()
+                val current = microphoneSession
+                current?.stop()
+                stopMicrophoneOnRight(current)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (error: Throwable) {
@@ -272,8 +273,9 @@ class EvenIosGlassesClient(
         return withContext(Dispatchers.Main) {
             val right = rightArm ?: return@withContext Result.failure(GlassesError.NotConnected)
             try {
-                microphoneSession?.stop()
-                stopMicrophoneOnRight()
+                val previous = microphoneSession
+                previous?.stop()
+                stopMicrophoneOnRight(previous)
                 micSequenceTracker.reset()
 
                 lateinit var session: PushMicrophoneSession
@@ -286,7 +288,7 @@ class EvenIosGlassesClient(
                     onStop = {
                         scope.launch {
                             if (microphoneSession === session) {
-                                stopMicrophoneOnRight()
+                                stopMicrophoneOnRight(session)
                             }
                         }
                     },
@@ -439,10 +441,15 @@ class EvenIosGlassesClient(
         }
     }
 
-    private suspend fun stopMicrophoneOnRight() {
+    /**
+     * Turns the microphone off for [owner]. Does nothing if another session has taken over since:
+     * a queued stop for the old session must not silence the new one.
+     */
+    private suspend fun stopMicrophoneOnRight(owner: PushMicrophoneSession?) {
         val right = rightArm ?: return
         try {
             commandMutex.withLock {
+                if (microphoneSession !== owner) return
                 right.request(EvenMicProtocol.controlFrame(enable = false))
             }
         } catch (ce: CancellationException) {
@@ -450,7 +457,7 @@ class EvenIosGlassesClient(
         } catch (error: Throwable) {
             emitWarn("Even G1 iOS: microphone disable failed: ${error.message}")
         } finally {
-            microphoneSession = null
+            if (microphoneSession === owner) microphoneSession = null
         }
     }
 
@@ -1028,12 +1035,12 @@ private fun List<*>.peripheralsList(): List<CBPeripheral> = this as? List<CBPeri
 @OptIn(ExperimentalForeignApi::class)
 private fun NSData.toByteArray(): ByteArray = bytes?.readBytes(length.toInt()) ?: ByteArray(0)
 
-@OptIn(ExperimentalForeignApi::class)
-private fun ByteArray.toNSData(): NSData = if (isEmpty()) {
+@OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+internal fun ByteArray.toNSData(): NSData = if (isEmpty()) {
     NSData()
 } else {
     usePinned { pinned ->
-        platform.CoreFoundation.CFDataCreate(null, pinned.addressOf(0).reinterpret(), size.convert()) as NSData
+        NSData.create(bytes = pinned.addressOf(0), length = size.convert())
     }
 }
 

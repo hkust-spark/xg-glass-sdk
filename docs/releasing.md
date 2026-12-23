@@ -7,33 +7,31 @@ and iOS Swift Package assets.
 
 This repository publishes the Android/Kotlin SDK artifacts under:
 
-- `io.github.hkust-spark:xgglass-universal:0.2.1`
-- `io.github.hkust-spark:xgglass-core:0.2.1`
-- `io.github.hkust-spark:xgglass-core-android:0.2.1`
-- `io.github.hkust-spark:xgglass-app-contract:0.2.1`
-- `io.github.hkust-spark:xgglass-device-rokid:0.2.1`
-- `io.github.hkust-spark:xgglass-device-rayneo-installer:0.2.1`
-- `io.github.hkust-spark:xgglass-device-rayneo-runtime:0.2.1`
-- `io.github.hkust-spark:xgglass-device-inmo-runtime:0.2.1`
-- `io.github.hkust-spark:xgglass-device-simulator:0.2.1`
-- `io.github.hkust-spark:xgglass-device-omi:0.2.1`
-- `io.github.hkust-spark:xgglass-device-even:0.2.1`
-- `io.github.hkust-spark:xgglass-device-meta:0.2.1`
-- `io.github.hkust-spark:xgglass-device-frame-flutter:0.2.1`
+- `io.github.hkust-spark:xgglass-universal:0.3.0`
+- `io.github.hkust-spark:xgglass-core:0.3.0`
+- `io.github.hkust-spark:xgglass-core-android:0.3.0`
+- `io.github.hkust-spark:xgglass-app-contract:0.3.0`
+- `io.github.hkust-spark:xgglass-device-rokid:0.3.0`
+- `io.github.hkust-spark:xgglass-device-rayneo-installer:0.3.0`
+- `io.github.hkust-spark:xgglass-device-rayneo-runtime:0.3.0`
+- `io.github.hkust-spark:xgglass-device-inmo-runtime:0.3.0`
+- `io.github.hkust-spark:xgglass-device-simulator:0.3.0`
+- `io.github.hkust-spark:xgglass-device-omi:0.3.0`
+- `io.github.hkust-spark:xgglass-device-even:0.3.0`
+- `io.github.hkust-spark:xgglass-device-meta:0.3.0`
+- `io.github.hkust-spark:xgglass-device-frame-flutter:0.3.0`
 
 `xgglass-device-meta` is intentionally published as an optional artifact. The
-aggregate `universal` artifact does not depend on it, so consumers can resolve
-`io.github.hkust-spark:xgglass-universal:0.2.1` without access to the Meta
-GitHub Packages repository. Consumers that explicitly add `xgglass-device-meta`
-must also add Meta's GitHub Packages repository and provide a `read:packages`
-token.
+aggregate `universal` artifact does not depend on it, which keeps the Meta DAT
+SDK and its minSdk 29 requirement out of apps that do not need them. Meta DAT
+resolves from Maven Central.
 
 `device-android-xr` is a non-functional preview scaffold and is not published.
 
 `universal-full` is a dev-only aggregate used by the CLI template through the
-composite build. It depends on the published-shape `universal` module and, when
-available in the SDK checkout, conditionally adds `device-meta` and the
-embedded-Flutter Frame adapter. It is not published to Maven Central.
+composite build. It depends on the published-shape `universal` module and
+`device-meta`, and adds the embedded-Flutter Frame adapter when it is available
+in the SDK checkout. It is not published to Maven Central.
 
 The `core` Kotlin Multiplatform publication also emits platform artifacts such
 as `core-kmp-android`, `core-iosarm64`, and `core-iossimulatorarm64` as Gradle
@@ -49,7 +47,7 @@ package/XgGlassKit umbrella on iOS.
 The Swift package dependency form is:
 
 ```swift
-.package(url: "https://github.com/hkust-spark/xg-glass-sdk", from: "0.2.1")
+.package(url: "https://github.com/hkust-spark/xg-glass-sdk", from: "0.3.0")
 ```
 
 ## 0. Prerequisites
@@ -70,8 +68,6 @@ Also prepare:
 - PyPI token for `twine upload`.
 - `gh` authenticated for the `hkust-spark/xg-glass-sdk` repository.
 - A GPG key whose public key has been published to public keyservers.
-- Optional Meta GitHub Packages token (`github_token` Gradle property or
-  `GITHUB_TOKEN`) for local Meta adapter verification.
 
 ## 1. Bump Version
 
@@ -114,6 +110,8 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
     :device-simulator:compileDebugKotlin \
     :device-even:testAndroidHostTest \
     :device-inmo-runtime:testDebugUnitTest \
+    :device-rayneo-runtime:testDebugUnitTest \
+    :device-simulator:testDebugUnitTest \
     :app-contract:testAndroidHostTest \
     :core:testAndroidHostTest \
     :core-android:testDebugUnitTest
@@ -212,6 +210,10 @@ minutes. After sync, verify:
 
 ```bash
 python -m pip install --upgrade xg-glass
+# On hosts where Python is externally managed (PEP 668, e.g. Homebrew),
+# use a throwaway venv instead:
+#   python3 -m venv /tmp/xg-pypi-check && /tmp/xg-pypi-check/bin/pip install xg-glass==<version> \
+#     && /tmp/xg-pypi-check/bin/xg-glass --help
 xg-glass --help
 ```
 

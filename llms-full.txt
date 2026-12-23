@@ -24,6 +24,8 @@ Full inlined docs live in [llms-full.txt](llms-full.txt).
 - [INMO Air3 Runtime Adapter](devices/device-inmo-runtime/README.md) - on-glasses Android runtime adapter using stock camera, microphone, display, audio, and forwarded key events without a vendor SDK.
 - [Omi Android Device Module](devices/device-omi/README.md) - Android BLE adapter for Omi audio/photo and button events, including service-discovery gating and legacy firmware quirks.
 - [Omi iOS Device Module](devices/device-omi-ios/README.md) - CoreBluetooth Omi adapter notes for BLE audio/photo and button events with the same long-press firmware caveats.
+- [RayNeo Runtime Adapter](devices/device-rayneo-runtime/README.md) - on-glasses Android runtime adapter using stock camera, microphone, display, playback, and battery events.
+- [Simulator Adapter](devices/device-simulator/README.md) - Android Emulator adapter with camera/video-backed photo capture, JPEG video streaming, display, audio, and synthetic events.
 
 ## Contributing
 
@@ -59,40 +61,45 @@ Despite the name, this is the full API reference for human developers too.
 
 ## 1. What is xg.glass
 
-xg.glass is a unified Kotlin SDK for building AI-powered smart glasses applications. It abstracts away vendor-specific SDKs and transports (Rokid, Brilliant Labs Frame, RayNeo, Even Realities, INMO, Meta, etc.) behind four simple primitives:
+xg.glass is a unified Kotlin SDK for building AI-powered smart glasses applications. It abstracts away vendor-specific SDKs and transports (Rokid, Brilliant Labs Frame, RayNeo, Even Realities, INMO, Meta, etc.) behind six simple primitives:
 
 | Primitive | Method | Description |
 |-----------|--------|-------------|
 | **Camera** | `capturePhoto()` | Capture a photo from the glasses camera |
+| **Video stream** | `startVideoStream()` | Stream low-latency JPEG camera frames |
 | **Display** | `display(text)` | Show text on the glasses display |
+| **Image display** | `displayImage(image)` | Show PNG/JPEG content on devices with image-capable displays |
 | **Microphone** | `startMicrophone()` | Stream audio from the glasses mic |
 | **Speaker** | `playAudio(source)` | Play TTS or raw audio on the glasses speaker |
 
-Write your app logic once against these four APIs, and it runs on all supported glasses — or the simulator — without a single line of device-specific code.
+Write your app logic once against these APIs, and it runs on all supported glasses — or the simulator — without a single line of device-specific code.
 
 ---
 
 ## 2. Supported Devices
 
-| Device | Model Enum | Camera | Display | Mic | Speaker | Input Events | Notes |
-|--------|-----------|--------|---------|-----|---------|--------------|-------|
-| Rokid Glasses | `GlassesModel.ROKID` | Yes | Yes | Yes | Yes (TTS + raw) | No | Android phone-side adapter |
-| Meta AI Glasses | `GlassesModel.META` | Yes | No on iOS; Android display-capable models may enable it after connect | Yes (Android and iOS Bluetooth HFP) | Android raw; iOS no | No | iOS mic requires the glasses to be the active HFP input; hardware validation pending for iOS mic |
-| Brilliant Labs Frame | `GlassesModel.FRAME` | Yes | Yes | Yes | No | Tap | Working integration uses the source/CLI flow with the embedded Flutter module |
-| RayNeo x2 validated / x3 Pro untested | `GlassesModel.RAYNEO` | Yes | Yes | Yes | Yes (raw) | No | On-glasses Android runtime |
-| INMO Air3 | `GlassesModel.INMO` | Yes | Yes | Yes | Yes (raw/encoded bytes) | Tap + long press, when the host Activity forwards key events | On-glasses Android runtime; hardware validation pending |
-| Omi Glass | `GlassesModel.OMI` | No | No | Yes | No | Tap, when button service is discovered | Audio-focused BLE adapter; legacy firmware may emit long-press events without advertising long-press capability |
-| Even Realities G1 | `GlassesModel.EVEN` | No | Yes | Yes (LC3 passthrough) | No | Tap + long press | Dual-BLE Android + iOS adapter; hardware validation pending |
-| Simulator (Emulator) | `GlassesModel.SIMULATOR` | Yes (webcam/video) | Yes | Yes on Android simulator | Yes (TTS + raw) | Synthetic tap + long press | Local development without glasses hardware |
+| Device | Model Enum | Camera | Video Stream | Text | Image | Mic | Speaker | Input Events | Battery Events | Notes |
+|--------|-----------|--------|--------------|------|-------|-----|---------|--------------|----------------|-------|
+| Rokid Glasses | `GlassesModel.ROKID` | Yes | No | Yes | No | Yes | Yes (TTS + raw) | No | No | Android phone-side adapter |
+| Meta AI Glasses | `GlassesModel.META` | Yes | No, phase 2 validation target | No on iOS; Android display-capable models may enable it after connect | No | Yes (Android and iOS Bluetooth HFP) | Android raw; iOS no | No | No | iOS mic requires the glasses to be the active HFP input; hardware validation pending for iOS mic |
+| Brilliant Labs Frame | `GlassesModel.FRAME` | Yes | No | Yes | No | Yes | No | Tap | No | Working integration uses the source/CLI flow with the embedded Flutter module |
+| RayNeo x2 validated / x3 Pro untested | `GlassesModel.RAYNEO` | Yes | Yes, JPEG | Yes | Yes | Yes | Yes (raw) | No | Yes, on-device Android battery | On-glasses Android runtime |
+| INMO Air3 | `GlassesModel.INMO` | Yes | Yes, JPEG | Yes | Yes | Yes | Yes (raw/encoded bytes) | Tap + long press, when the host Activity forwards key events | Yes, on-device Android battery | On-glasses Android runtime; hardware validation pending |
+| Omi Glass | `GlassesModel.OMI` | No | No | No | No | Yes | No | Tap, when button service is discovered | Yes, when standard BLE Battery Service is discovered | Audio-focused BLE adapter; legacy firmware may emit long-press events without advertising long-press capability |
+| Even Realities G1 | `GlassesModel.EVEN` | No | No | Yes | No | Yes (LC3 passthrough) | No | Tap + long press | No | Dual-BLE Android + iOS adapter; hardware validation pending; battery packet evidence is not yet sufficient for a unified event |
+| Simulator (Emulator) | `GlassesModel.SIMULATOR` | Yes (webcam/video) | Yes, JPEG | Yes | Yes on Android simulator | Yes on Android simulator | Yes (TTS + raw) | Synthetic tap + long press | Synthetic battery | Local development without glasses hardware |
 
 Check capabilities at runtime via `ctx.client.capabilities`:
 
 ```kotlin
 val caps = ctx.client.capabilities
 if (caps.canRecordAudio) { /* safe to use startMicrophone() */ }
+if (caps.canStreamVideo) { /* safe to use startVideoStream() */ }
 if (caps.canPlayTts) { /* safe to use playAudio(AudioSource.Tts(...)) */ }
+if (caps.canDisplayImages) { /* safe to use displayImage(...) */ }
 if (caps.supportsTapEvents) { /* safe to expect GlassesEvent.Tap */ }
 if (caps.supportsLongPressEvents) { /* safe to expect GlassesEvent.LongPress */ }
+if (caps.supportsBatteryEvents) { /* safe to expect GlassesEvent.BatteryLevel */ }
 ```
 
 ---
@@ -110,6 +117,7 @@ An xg.glass app consists of a single Kotlin file implementing `UniversalAppEntry
 │  │                                    │  │
 │  │  Command.run(ctx) {                │  │
 │  │    ctx.client.capturePhoto()       │  │
+│  │    ctx.client.startVideoStream()    │  │
 │  │    ctx.client.display(text)        │  │
 │  │    ctx.client.startMicrophone()    │  │
 │  │    ctx.client.playAudio(source)    │  │
@@ -153,23 +161,7 @@ The PyPI CLI can build, install, and run inside an already-generated project tha
 
 ### Meta AI Glasses setup
 
-The Meta DAT Android artifacts are hosted on GitHub Packages, so configure a token before building. See the README's Meta opt-in section for the required Gradle repository and dependency snippet.
-
-```properties
-# ~/.gradle/gradle.properties
-github_token=ghp_xxxxxxxxxxxxx
-```
-
-or:
-
-```bash
-export GITHUB_TOKEN=ghp_xxxxxxxxxxxxx
-```
-
-Notes:
-
-- The token needs at least GitHub `read:packages` scope.
-- When Meta support is enabled, generated Android host apps automatically use `minSdk 29` to satisfy the DAT camera dependency.
+The Meta DAT Android artifacts are on Maven Central, so no token or extra repository is needed. Generated apps that include Meta (the default all-device setup, or `--devices meta`) use `minSdk 29`; other generated apps use `minSdk 28`.
 
 ### Run a single-file app
 
@@ -198,7 +190,7 @@ xg-glass install
 xg-glass run
 ```
 
-Generated Android apps include starter commands for capture, display, and a short microphone recording, so the default template is runnable end to end. To create a production-sized app with only selected adapters, pass `--devices`:
+Generated Android apps include starter commands for capture, text display, image display, a short microphone recording, and a three-second video-stream smoke test, so the default template is runnable end to end. To create a production-sized app with only selected adapters, pass `--devices`:
 
 ```bash
 xg-glass init /path/to/myapp --devices even,simulator
@@ -248,7 +240,7 @@ override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
 }
 ```
 
-The current SDK maps `KEYCODE_ENTER` to `GlassesEvent.Tap(1)` and the documented long-press keycodes `289/290` to `GlassesEvent.LongPress`. Camera captures include `CapturedImage.rotationDegrees` when Android reports `CameraCharacteristics.SENSOR_ORIENTATION`. Microphone capture is PCM through the shared Android microphone helper; `AudioEncoding.LC3` and `AudioEncoding.OPUS` are rejected for INMO microphone capture. Hardware validation is pending.
+The current SDK maps `KEYCODE_ENTER` to `GlassesEvent.Tap(1)` and the documented long-press keycodes `289/290` to `GlassesEvent.LongPress`. Battery changes are emitted as `GlassesEvent.BatteryLevel` from Android's sticky `ACTION_BATTERY_CHANGED` broadcast, with `BatteryManager.BATTERY_PROPERTY_CAPACITY` as the initial fallback. Camera captures include `CapturedImage.rotationDegrees` when Android reports `CameraCharacteristics.SENSOR_ORIENTATION`. `startVideoStream()` emits JPEG frames through a Camera2 repeating request; while a stream is active, `capturePhoto()` returns the latest stream frame, or waits up to `CaptureOptions.timeoutMs` for the first frame. Microphone capture is PCM through the shared Android microphone helper; `AudioEncoding.LC3` and `AudioEncoding.OPUS` are rejected for INMO microphone capture. Hardware validation is pending.
 
 ### Meta iOS microphone setup
 
@@ -283,6 +275,11 @@ interface GlassesClient {
         options: DisplayOptions = DisplayOptions()
     ): Result<Unit>
 
+    suspend fun displayImage(
+        image: DisplayImage,
+        options: DisplayImageOptions = DisplayImageOptions()
+    ): Result<Unit>
+
     suspend fun playAudio(
         source: AudioSource,
         options: PlayAudioOptions = PlayAudioOptions()
@@ -291,10 +288,14 @@ interface GlassesClient {
     suspend fun startMicrophone(
         options: MicrophoneOptions = MicrophoneOptions()
     ): Result<MicrophoneSession>
+
+    suspend fun startVideoStream(
+        options: VideoStreamOptions = VideoStreamOptions()
+    ): Result<VideoStreamSession>
 }
 ```
 
-> **Note**: `connect()` and `disconnect()` are managed by the host. Your command code only needs to call `capturePhoto`, `display`, `playAudio`, and `startMicrophone`.
+> **Note**: `connect()` and `disconnect()` are managed by the host. Your command code only needs to call `capturePhoto`, `startVideoStream`, `display`, `displayImage`, `playAudio`, and `startMicrophone`.
 
 **GlassesModel:**
 
@@ -382,7 +383,44 @@ data class DisplayOptions(
 )
 ```
 
-### 5.4 startMicrophone
+### 5.4 displayImage
+
+Shows a PNG or JPEG image on devices that expose `capabilities.canDisplayImages`.
+The bytes are encoded image bytes, not raw pixels; adapters decode them natively.
+Devices without image display support return `GlassesError.Unsupported` from the
+default `GlassesClient.displayImage` implementation.
+
+```kotlin
+val pngBytes: ByteArray = loadPng()
+
+ctx.client.displayImage(
+    DisplayImage(bytes = pngBytes, encoding = ImageEncoding.PNG),
+    DisplayImageOptions(scaleMode = ImageScaleMode.FIT),
+).getOrThrow()
+```
+
+**DisplayImage:**
+
+```kotlin
+enum class ImageEncoding { PNG, JPEG }
+
+data class DisplayImage(
+    val bytes: ByteArray,
+    val encoding: ImageEncoding,
+)
+```
+
+**DisplayImageOptions:**
+
+```kotlin
+enum class ImageScaleMode { FIT, FILL, CENTER }
+
+data class DisplayImageOptions(
+    val scaleMode: ImageScaleMode = ImageScaleMode.FIT,
+)
+```
+
+### 5.5 startMicrophone
 
 Opens a streaming microphone session. Returns a `MicrophoneSession` whose `audio` field is a hot `Flow<AudioChunk>`.
 
@@ -467,7 +505,78 @@ enum class AudioEncoding {
 
 `AudioEncoding.LC3` is not PCM. Even G1 microphone sessions expose device-streamed LC3 frames; decode them before passing audio to APIs that expect PCM bytes.
 
-### 5.5 playAudio
+### 5.6 startVideoStream
+
+Opens a streaming camera session. Phase 1 adapters emit JPEG frames only: Simulator, INMO runtime, and RayNeo runtime. Requesting another encoding fails fast with `GlassesError.Unsupported`. Only one video stream may be active per client; a second call returns `GlassesError.Busy`.
+
+```kotlin
+if (ctx.client.capabilities.canStreamVideo) {
+    val session = ctx.client.startVideoStream(
+        VideoStreamOptions(frameRateTier = VideoFrameRateTier.LOW)
+    ).getOrThrow()
+
+    val frames = withTimeoutOrNull(3000L) {
+        session.frames.toList()
+    } ?: emptyList()
+
+    session.stop()
+}
+```
+
+During an active stream, Simulator, INMO runtime, and RayNeo runtime adapters serve `capturePhoto()` from the latest JPEG frame already produced by that stream. If the stream has not produced a frame yet, `capturePhoto()` waits up to `CaptureOptions.timeoutMs` for the next frame and then returns `GlassesError.Timeout("capturePhoto")`. When no stream is active, `capturePhoto()` keeps its normal still-capture behavior.
+
+**VideoStreamSession:**
+
+```kotlin
+interface VideoStreamSession {
+    val format: VideoFormat              // Actual session format and fps
+    val frames: Flow<VideoFrame>         // Hot frame stream
+    val droppedFrameCount: Long          // Frames dropped by SDK backpressure
+    suspend fun stop()                   // End stream and release camera resources
+}
+```
+
+**VideoStreamOptions:**
+
+```kotlin
+data class VideoStreamOptions(
+    val preferredEncoding: VideoFrameEncoding = VideoFrameEncoding.JPEG,
+    val preferredWidth: Int? = 640,
+    val preferredHeight: Int? = 480,
+    val frameRateTier: VideoFrameRateTier = VideoFrameRateTier.LOW,
+)
+```
+
+**VideoFrame:**
+
+```kotlin
+data class VideoFrame(
+    val bytes: ByteArray,                 // JPEG bytes for Phase 1 adapters
+    val format: VideoFormat,              // Per-frame actual format
+    val sequence: Long,                   // Monotonic sequence number
+    val timestampMs: Long,                // SDK-provided epoch millis
+    val rotationDegrees: Int? = null,
+    val endOfStream: Boolean = false,
+)
+```
+
+**VideoFormat and tiers:**
+
+```kotlin
+enum class VideoFrameEncoding { JPEG, YUV_420_888, NV21, RGBA_8888, META_RAW }
+enum class VideoFrameRateTier { SLOW, LOW, MEDIUM, HIGH, NATIVE }
+
+data class VideoFormat(
+    val encoding: VideoFrameEncoding,
+    val width: Int? = null,
+    val height: Int? = null,
+    val framesPerSecond: Int? = null,
+)
+```
+
+`VideoFrameRateTier.LOW` is the default assistant-friendly tier. Adapters report the actual tier-derived fps in `session.format.framesPerSecond`. Backpressure uses drop-oldest semantics so slow collectors get the newest frames, and `droppedFrameCount` reports real SDK buffer drops.
+
+### 5.7 playAudio
 
 Plays audio on the glasses speaker. Two source types: text-to-speech (TTS) or raw audio bytes. Check `capabilities.canPlayTts` / `capabilities.canPlayAudioBytes` before calling.
 
@@ -530,7 +639,7 @@ data class PlayAudioOptions(
 )
 ```
 
-### 5.6 DeviceCapabilities
+### 5.8 DeviceCapabilities
 
 Query what the connected device supports before calling optional features:
 
@@ -538,11 +647,15 @@ Query what the connected device supports before calling optional features:
 data class DeviceCapabilities(
     val canCapturePhoto: Boolean = true,
     val canDisplayText: Boolean = true,
+    val canDisplayImages: Boolean = false,
     val canRecordAudio: Boolean = false,
+    val canStreamVideo: Boolean = false,
+    val supportedVideoFormats: List<VideoFrameEncoding> = emptyList(),
     val canPlayTts: Boolean = false,
     val canPlayAudioBytes: Boolean = false,
     val supportsTapEvents: Boolean = false,
     val supportsLongPressEvents: Boolean = false,
+    val supportsBatteryEvents: Boolean = false,
     val supportsStreamingTextUpdates: Boolean = false,
 )
 ```
@@ -550,20 +663,26 @@ data class DeviceCapabilities(
 ```kotlin
 val caps = ctx.client.capabilities
 if (caps.canRecordAudio) { /* safe to call startMicrophone() */ }
+if (caps.canStreamVideo) { /* safe to call startVideoStream() */ }
+if (VideoFrameEncoding.JPEG in caps.supportedVideoFormats) { /* JPEG stream available */ }
+if (caps.canDisplayImages) { /* safe to call displayImage(...) */ }
 if (caps.canPlayTts)     { /* safe to call playAudio(AudioSource.Tts(...)) */ }
 if (caps.canPlayAudioBytes) { /* safe to call playAudio(AudioSource.RawBytes(...)) */ }
 if (caps.supportsTapEvents) { /* safe to expect GlassesEvent.Tap from events */ }
 if (caps.supportsLongPressEvents) { /* safe to expect GlassesEvent.LongPress from events */ }
+if (caps.supportsBatteryEvents) { /* safe to expect GlassesEvent.BatteryLevel from events */ }
 ```
 
 Relevant new-device capability profiles:
 
-- Even G1: display, LC3 microphone, tap and long-press events, streaming display updates; no camera or speaker.
-- INMO Air3: camera, display, PCM microphone, raw/encoded audio playback, tap and long-press events through host key forwarding.
-- Omi: microphone plus tap events only when the connected device exposes the Omi button service; legacy firmware may emit long-press events, but `supportsLongPressEvents` stays false because current firmware consumes long holds for power-off.
+- Even G1: text display, LC3 microphone, tap and long-press events, streaming display updates; no camera, image display, speaker, or battery events until the battery/status packet is source-traced more precisely.
+- INMO Air3: camera, JPEG video stream, text/image display, PCM microphone, raw/encoded audio playback, on-device Android battery events, and tap/long-press events through host key forwarding.
+- RayNeo runtime: camera, JPEG video stream, text/image display, PCM microphone, raw/encoded audio playback, and on-device Android battery events; no input events.
+- Simulator: camera/webcam or local-video JPEG video stream, text/image display, PCM microphone, audio playback, synthetic input events, and synthetic battery events.
+- Omi: microphone plus battery events when the connected device exposes the standard BLE Battery Service; tap events only when it exposes the Omi button service. Legacy firmware may emit long-press events, but `supportsLongPressEvents` stays false because current firmware consumes long holds for power-off.
 - Meta iOS: camera and Bluetooth HFP microphone; no display, speaker, or tap events.
 
-### 5.7 Events
+### 5.9 Events
 
 Subscribe to non-fatal device events:
 
@@ -572,17 +691,20 @@ sealed class GlassesEvent {
     data class Log(val message: String) : GlassesEvent()
     data class Warning(val message: String) : GlassesEvent()
     data class Tap(val count: Int) : GlassesEvent()  // e.g. single tap, double tap
+    data class BatteryLevel(val percent: Int) : GlassesEvent()
     data object LongPress : GlassesEvent()
 }
 ```
 
 `GlassesEvent.Tap` is currently emitted by Frame, Even G1, INMO Air3, and Omi devices that expose the Omi button service. INMO only emits it when the host Activity forwards key events to `InmoRuntimeGlassesClient.onHostKeyEvent(keyCode)`.
 `GlassesEvent.LongPress` is typically the vendor's AI/action-button gesture; devices may also consume it for their own assistant UI. Even emits it on the `0x17` Even AI begin signal, INMO emits it for keycodes `289/290`, Omi maps legacy button code `3` when seen while leaving `supportsLongPressEvents` false, and Simulator clients can synthesize it for hardware-free tests.
+`GlassesEvent.BatteryLevel` reports a clamped `percent` in `0..100`. Omi emits it after the standard BLE Battery Service (`0x180F`) and Battery Level characteristic (`0x2A19`) are discovered and notification enablement succeeds; Android Omi reads the initial value and then listens for notifications. INMO and RayNeo runtime clients emit it from Android's on-device battery APIs. Simulator clients can synthesize it for hardware-free tests.
 
 ```kotlin
 ctx.client.events.collect { event ->
     when (event) {
         is GlassesEvent.Tap -> { /* user tapped ${event.count} times */ }
+        is GlassesEvent.BatteryLevel -> { /* battery is ${event.percent}% */ }
         GlassesEvent.LongPress -> { /* user long-pressed */ }
         is GlassesEvent.Log -> { /* informational: ${event.message} */ }
         is GlassesEvent.Warning -> { /* warning: ${event.message} */ }
@@ -590,7 +712,7 @@ ctx.client.events.collect { event ->
 }
 ```
 
-### 5.8 ConnectionState
+### 5.10 ConnectionState
 
 ```kotlin
 sealed class ConnectionState {
@@ -770,7 +892,36 @@ override suspend fun run(ctx: UniversalAppContext): Result<Unit> {
 
 The host cancels the coroutine to stop the loop.
 
-### 7.4 Display + Speak Result
+### 7.4 Video Stream for Low-Latency Vision
+
+Use `startVideoStream()` when you need a continuous frame feed instead of polling `capturePhoto()`:
+
+```kotlin
+override suspend fun run(ctx: UniversalAppContext): Result<Unit> {
+    if (!ctx.client.capabilities.canStreamVideo) {
+        return Result.failure(IllegalStateException("This device cannot stream video"))
+    }
+
+    val session = ctx.client.startVideoStream(
+        VideoStreamOptions(frameRateTier = VideoFrameRateTier.LOW)
+    ).getOrThrow()
+
+    try {
+        withTimeoutOrNull(10_000L) {
+            session.frames.collect { frame ->
+                if (!frame.endOfStream) {
+                    sendJpegFrameToYourVisionModel(frame.bytes, frame.sequence)
+                }
+            }
+        }
+    } finally {
+        session.stop()
+    }
+    return Result.success(Unit)
+}
+```
+
+### 7.5 Display + Speak Result
 
 For devices with speaker support, display text and speak it aloud simultaneously:
 
@@ -788,7 +939,7 @@ override suspend fun run(ctx: UniversalAppContext): Result<Unit> {
 }
 ```
 
-### 7.5 Multi-Command App
+### 7.6 Multi-Command App
 
 Provide multiple actions for the user to choose from. Each `object : UniversalCommand` is a separate button in the host UI:
 
@@ -1086,7 +1237,7 @@ Easy, fast, glasses application development for everyone
 <a href="https://github.com/hkust-spark/xg-glass-sdk/actions/workflows/ci.yml"><img src="https://github.com/hkust-spark/xg-glass-sdk/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 <a href="https://central.sonatype.com/artifact/io.github.hkust-spark/xgglass-universal"><img src="https://img.shields.io/maven-central/v/io.github.hkust-spark/xgglass-universal" alt="Maven Central"></a>
 <a href="https://pypi.org/project/xg-glass/"><img src="https://img.shields.io/pypi/v/xg-glass" alt="PyPI"></a>
-<a href="./docs/swift-package.md"><img src="https://img.shields.io/badge/Swift_Package-iOS_16%2B-F05138?logo=swift" alt="Swift Package"></a>
+<a href="./docs/swift-package.md"><img src="https://img.shields.io/badge/Swift_Package-iOS_17.2%2B-F05138?logo=swift" alt="Swift Package"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
 </p>
 
@@ -1113,16 +1264,16 @@ This is what xg.glass has extracted for you from tens of smart glasses SDKs. We 
 
 Currently we support:
 
-| Category | Products |
-| --- | --- |
-| Rokid | Rokid Glasses |
-| Meta | Meta Wearables |
-| Brilliant Labs | Frame |
-| RayNeo | x2 Glasses (validated), x3 Pro Glasses (untested) |
-| INMO | Air3 (adapter shipped, hardware validation pending) |
-| Omi | Omi Glass |
-| Even Realities | G1 (adapter shipped, hardware validation pending) |
-| *Simulation* | — |
+| Category | Products | Video stream | Battery events |
+| --- | --- | --- | --- |
+| Rokid | Rokid Glasses | No | No |
+| Meta | Meta Wearables | No, phase 2 validation target | No |
+| Brilliant Labs | Frame | No | No |
+| RayNeo | x2 Glasses (validated), x3 Pro Glasses (untested) | Yes, JPEG on-glasses runtime | Yes, on-glasses runtime |
+| INMO | Air3 (adapter shipped, hardware validation pending) | Yes, JPEG on-glasses runtime | Yes, on-glasses runtime |
+| Omi | Omi Glass | No | Yes, when standard BLE Battery Service is discovered |
+| Even Realities | G1 (adapter shipped, hardware validation pending) | No | No |
+| *Simulation* | — | Yes, JPEG from camera/video | Synthetic |
 
 We're working on and will support more glasses soon.
 
@@ -1136,7 +1287,7 @@ Choose one installation channel depending on the platform you are targeting.
 
 #### Android (Maven Central)
 
-Use Maven Central for normal Android apps. SDK artifacts use group `io.github.hkust-spark`, version `0.2.1`, and prefixed artifact IDs such as `xgglass-universal`, `xgglass-core`, and `xgglass-device-meta`. Note that the Maven group is only the distribution namespace — Kotlin packages in code are `com.xgglass.*` (for example `import com.xgglass.core.GlassesClient`).
+Use Maven Central for normal Android apps. SDK artifacts use group `io.github.hkust-spark`, version `0.3.0`, and prefixed artifact IDs such as `xgglass-universal`, `xgglass-core`, and `xgglass-device-meta`. Note that the Maven group is only the distribution namespace — Kotlin packages in code are `com.xgglass.*` (for example `import com.xgglass.core.GlassesClient`).
 
 New to the SDK? Follow [Your First App (Android)](./docs/getting-started-android.md).
 
@@ -1165,57 +1316,35 @@ dependencyResolutionManagement {
 
 // your app module's build.gradle.kts
 dependencies {
-    implementation("io.github.hkust-spark:xgglass-universal:0.2.1")
+    implementation("io.github.hkust-spark:xgglass-universal:0.3.0")
 }
 ```
 
 #### Meta opt-in for Android
 
-Meta is intentionally separate from `xgglass-universal`. Add `xgglass-device-meta` and Meta's GitHub Packages repository, then provide a GitHub username and token with `read:packages` scope.
-
-```properties
-# ~/.gradle/gradle.properties
-github_user=YOUR_GITHUB_USERNAME
-github_token=ghp_xxxxxxxxxxxxx
-```
+Meta is intentionally separate from `xgglass-universal`. Add `xgglass-device-meta` next to it. The Meta DAT SDK is on Maven Central, so no extra repository or token is needed.
 
 ```kotlin
-// settings.gradle.kts
-val metaGithubUser = providers.gradleProperty("github_user").orNull
-    ?: providers.environmentVariable("GITHUB_ACTOR").orNull
-    ?: ""
-val metaGithubToken = providers.gradleProperty("github_token").orNull
-    ?: providers.environmentVariable("GITHUB_TOKEN").orNull
-    ?: ""
-
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-        maven {
-            url = uri("https://maven.pkg.github.com/facebook/meta-wearables-dat-android")
-            credentials {
-                username = metaGithubUser
-                password = metaGithubToken
-            }
-        }
-    }
-}
-
 // your app module's build.gradle.kts
 dependencies {
-    implementation("io.github.hkust-spark:xgglass-device-meta:0.2.1")
+    implementation("io.github.hkust-spark:xgglass-device-meta:0.3.0")
 }
 ```
+
+The published `0.3.0` adapter uses DAT `0.8.0`. The DAT `0.9.0` migration is in
+the unreleased source branch; see the [migration notes](./docs/sdk-maintenance-2026-09.md)
+before testing it from a local checkout.
 
 #### iOS (Swift Package)
 
-The Swift Package is hosted from this repository and requires iOS 16+. It publishes `XgGlass` for the core API plus Simulator/Omi adapters, and `XgGlassMeta` for the Meta adapter with Meta DAT 0.8.0.
+The Swift Package is hosted from this repository and requires iOS 17.2+. It publishes `XgGlass` for the core API plus Simulator/Omi adapters, and `XgGlassMeta` for the Meta adapter with Meta DAT 0.9.0.
+
+These requirements describe the unreleased source branch. Release `0.3.0` uses Meta DAT `0.8.0` and iOS 16; the DAT `0.9.0` migration and iOS 17.2 minimum will ship in the next minor release. See the [migration and validation notes](./docs/sdk-maintenance-2026-09.md).
 
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/hkust-spark/xg-glass-sdk", from: "0.2.1")
+    .package(url: "https://github.com/hkust-spark/xg-glass-sdk", from: "0.3.0")
 ],
 targets: [
     .target(
@@ -1228,7 +1357,10 @@ targets: [
 ]
 ```
 
-The `XgGlassKit` binary is downloaded automatically from the GitHub Release for the version you depend on — no local build step is needed. See [Swift Package setup](./docs/swift-package.md) and [iOS device support](./docs/ios-device-support.md).
+The version-based dependency above consumes published releases and does not yet
+include the source fixes. The current source manifest also retains the `0.3.0`
+`XgGlassKit` binary URL; testing Kotlin changes requires a local XCFramework.
+See [Swift Package setup](./docs/swift-package.md) and [iOS device support](./docs/ios-device-support.md).
 Start with the [Swift Package quick start](./docs/swift-package.md#quick-start).
 
 #### CLI (PyPI)
@@ -1252,7 +1384,7 @@ xg-glass install
 xg-glass run
 ```
 
-For simulator generated projects, `xg-glass run --sim` uses the same one-shot path as quick mode: apply simulator settings, build, boot an Android Emulator if the selected serial is not online, install, and launch. Add `--local_video /path/to/video.mp4` or `--video_url <url>` to feed simulator `capturePhoto()` from video.
+For simulator generated projects, `xg-glass run --sim` uses the same one-shot path as quick mode: apply simulator settings, build, boot an Android Emulator if the selected serial is not online, install, and launch. Add `--local_video /path/to/video.mp4` or `--video_url <url>` to feed simulator `capturePhoto()` and `startVideoStream()` from video.
 
 Generated apps default to the all-device `xgglass-universal-full` path for demos. Production apps can opt into only the adapters they ship with `xg-glass init --devices`, for example:
 
@@ -1269,7 +1401,7 @@ Valid values are `rokid`, `rayneo`, `meta`, `frame`, `omi`, `even`, `inmo`, `sim
 | Channel | Works from the channel | Notes |
 | --- | --- | --- |
 | Android Maven `xgglass-universal` | Rokid, RayNeo, INMO Air3, Simulator, Omi, Even Realities G1, Frame bridge API | Frame is only the bridge API from Maven; a working Frame integration needs the source/CLI flow because the embedded Flutter module is not published. INMO Air3 and Even G1 hardware validation are pending; other hardware validation varies by device. |
-| Android Maven `xgglass-device-meta` | Meta | Opt-in artifact. Requires Meta's GitHub Packages repository and a GitHub token with `read:packages`. |
+| Android Maven `xgglass-device-meta` | Meta | Opt-in artifact. Requires minSdk 29. |
 | iOS Swift Package | Simulator, Omi, Even Realities G1, Meta | Frame is sample-only through Flutter add-to-app. Even G1 and Meta HFP microphone hardware validation are pending. Rokid and RayNeo are not available on iOS today; see [iOS device support](./docs/ios-device-support.md). |
 | CLI/source flow | Android generated projects, Simulator, and current Frame integration | Use this path for Frame today. The template wires `device-frame-embedded` and the Flutter module from the SDK checkout. |
 
@@ -1317,7 +1449,7 @@ Supported toolchains:
 - Android compileSdk 36.
 - JDK 17+.
 - Building from source needs Kotlin 2.4+ and Android Gradle Plugin 9.x.
-- iOS 16+ with Xcode 15.4+.
+- iOS 17.2+ with Xcode 26.4+.
 - CLI Python 3.9+ on macOS/Linux.
 
 Per-device hardware-validation status is listed in the device table above.
@@ -1360,7 +1492,7 @@ Source: docs/getting-started-android.md
 
 This quickstart builds a minimal Android app against the published Maven artifacts for xg.glass `0.2.1`. It uses the Android simulator client first, so you can test without physical glasses.
 
-Use Android Gradle Plugin `9.1.1`, Kotlin `2.4.0`, `compileSdk = 36`, and `minSdk = 28`.
+Use Android Gradle Plugin `9.2.1`, Kotlin `2.4.0`, `compileSdk = 36`, and `minSdk = 28`.
 
 `settings.gradle.kts`:
 
@@ -1404,7 +1536,7 @@ Top-level `build.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("com.android.application") version "9.1.1" apply false
+    id("com.android.application") version "9.2.1" apply false
 }
 ```
 
@@ -1440,7 +1572,7 @@ kotlin {
 }
 
 dependencies {
-    implementation("io.github.hkust-spark:xgglass-universal:0.2.1")
+    implementation("io.github.hkust-spark:xgglass-universal:0.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
@@ -1615,7 +1747,7 @@ dependencies {
 }
 ```
 
-Meta uses the published optional artifact `io.github.hkust-spark:xgglass-device-meta:0.2.0` and still needs Meta's GitHub Packages repository/token. Frame is different in 0.2.0: public Maven publishes `io.github.hkust-spark:xgglass-device-frame-flutter:0.2.0`, which is the bridge API, while the working embedded runtime is the source module `:device-frame-embedded` plus the app-hosted Flutter module.
+Meta uses the published optional artifact `io.github.hkust-spark:xgglass-device-meta:0.2.0`. Frame is different in 0.2.0: public Maven publishes `io.github.hkust-spark:xgglass-device-frame-flutter:0.2.0`, which is the bridge API, while the working embedded runtime is the source module `:device-frame-embedded` plus the app-hosted Flutter module.
 
 Each feature manifest declares on-demand delivery:
 
@@ -1761,7 +1893,15 @@ Source: docs/swift-package.md
 ================================================================================
 # XgGlass Swift Package
 
-The package supports iOS 16 and newer.
+The package supports iOS 17.2 and newer.
+
+The unreleased source branch uses Meta DAT 0.9.0 and raises the minimum from
+iOS 16 to 17.2. The published 0.3.0 release still uses DAT 0.8.0; these changes
+will ship in the next minor release. DAT 0.9 always enables the Device Access
+Toolkit App Model (DAM); `MWDAT.DAMEnabled` is ignored, so no opt-in key or
+additional registration call is needed for this migration. Existing application
+registration and permissions still apply. See the
+[vendor migration notes](https://github.com/facebook/meta-wearables-dat-ios/blob/0.9.0/CHANGELOG.md).
 
 The root `Package.swift` publishes these iOS products:
 
@@ -1775,11 +1915,18 @@ Frame iOS remains local to the sample because it is backed by the Flutter add-to
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/hkust-spark/xg-glass-sdk", from: "0.2.1")
+    .package(url: "https://github.com/hkust-spark/xg-glass-sdk", from: "0.3.0")
 ]
 ```
 
-The `XgGlassKit` binary target points at the `XgGlassKit.xcframework.zip` asset of the matching GitHub Release and is downloaded and checksum-verified automatically by SwiftPM — no local build step is needed.
+This version-based dependency uses published releases; it does not include the
+unreleased Meta migration or adapter fixes. To try those changes before release,
+use this checkout as a local package dependency.
+
+The `XgGlassKit` binary target is downloaded and checksum-verified automatically
+by SwiftPM. The current source manifest still points at the `0.3.0` release asset,
+so using the local Swift sources alone does not include the Kotlin adapter fixes.
+Use the local binary instructions below when testing those fixes.
 
 ## Quick start
 
@@ -1822,6 +1969,15 @@ public final class XgQuickstart {
 
 ## Developing the SDK itself
 
+After building the current Kotlin binary, verify both callback lifecycle behavior
+and the complete Swift adapter product without editing the release manifest:
+
+```sh
+./gradlew :app-contract:assembleXgGlassKitXCFramework
+bash scripts/test-swift-operations.sh
+bash scripts/check-swift-package.sh
+```
+
 To test local Kotlin changes, build the XCFramework and temporarily point the binary target back at the local path (do not commit that change):
 
 ```sh
@@ -1863,7 +2019,11 @@ Android-first adapter for Even Realities G1 glasses.
 - Sends display text with the G1 text paging frame.
 - Starts microphone capture on the right arm and forwards raw LC3 frames through `PushMicrophoneSession`.
 - Maps simple TouchBar events to `GlassesEvent.Tap` and the Even AI begin packet (`0x17`) to `GlassesEvent.LongPress`.
+- Battery events are not surfaced yet. The local community protocol notes mention `Get Battery State (0x2C 01)` and case-battery `F5` events, but the response layout, per-arm meaning, and unified aggregation rule are not source-traced clearly enough to emit `GlassesEvent.BatteryLevel`.
 - Does not support camera capture. G1 has no camera path in this adapter.
+- Does not support `displayImage` today. The G1 1-bit BMP display protocol is
+  a future candidate, gated on hardware validation of the existing text display
+  path and a device-appropriate image conversion policy.
 - Does not support speaker playback, TTS, or raw audio playback.
 
 This is a no-hardware implementation and needs validation on a real G1 before marking the adapter fully hardware-verified.
@@ -1922,11 +2082,15 @@ glasses.
 ## What Works
 
 - Camera capture through Camera2.
+- JPEG video streaming through Camera2 repeating requests.
 - Text display through a pluggable `InmoDisplaySink`; the default sink shows a
   Toast.
+- PNG/JPEG image display through `displayImage`; the default sink decodes the
+  encoded bytes and shows them in an Android `ImageView`-backed Toast.
 - Microphone capture through the shared Android `AudioRecord` helper.
 - Raw/encoded audio playback through the shared Android audio helpers.
 - Single-tap and long-press events when the host Activity forwards key events.
+- Battery-level events from Android's on-device battery APIs.
 
 ## No Vendor SDK
 
@@ -1953,24 +2117,56 @@ documentation maps DPAD `19/20/21/22` to swipes and `289/290` to long-press
 gestures; `289/290` are emitted as `GlassesEvent.LongPress` while swipes remain
 unhandled until the cross-device input API lands.
 
+## Battery Events
+
+`supportsBatteryEvents` is always `true` because the runtime runs on the glasses.
+On connect, the adapter registers `ACTION_BATTERY_CHANGED`, consumes the sticky
+initial broadcast, falls back to `BatteryManager.BATTERY_PROPERTY_CAPACITY` if
+needed, and emits `GlassesEvent.BatteryLevel(percent)` only when the integer
+percentage changes by at least 1%. Percent values are clamped to `0..100`.
+
+## Video Streaming Behavior
+
+Phase 1 streaming is JPEG-only. Requests for `YUV_420_888`, `NV21`,
+`RGBA_8888`, or `META_RAW` fail fast with `GlassesError.Unsupported`.
+
+Only one video stream may be active per client. A second `startVideoStream()`
+returns `GlassesError.Busy`. `stop()` and `disconnect()` end the stream with an
+end-of-stream frame.
+
+During an active stream, `capturePhoto()` does not touch the camera or return
+`GlassesError.Busy`. It returns the latest JPEG frame already produced by the
+stream, or waits up to `CaptureOptions.timeoutMs` for the first frame and then
+returns `GlassesError.Timeout("capturePhoto")`. The stream uses the same
+supported-JPEG-size negotiation as still capture and reports the selected
+resolution, JPEG encoding, fps tier, sequence, timestamp, and sensor rotation in
+the stream/frame metadata.
+
 ## Hardware Verification Checklist
 
 - Confirm Air3 keycodes match the Air2 table: ENTER=66, DPAD=19/20/21/22,
   BACK=4, long-press=289/290.
 - Check whether launcher/system gestures consume double-tap BACK before the app
   receives it.
-- Confirm Camera2 support level, supported JPEG sizes, and reported
-  `SENSOR_ORIENTATION` on production Air3 hardware.
+- Confirm Camera2 support level, supported JPEG sizes, repeating JPEG stream
+  behavior, and reported `SENSOR_ORIENTATION` on production Air3 hardware.
+- Confirm `displayImage` renders PNG and JPEG payloads legibly on production
+  Air3 display hardware for `FIT`, `FILL`, and `CENTER` scale modes.
 - Confirm whether a usable on-device TTS engine is present; until then
   `AudioSource.Tts` is reported unsupported.
+- Confirm battery changes emit `GlassesEvent.BatteryLevel(percent)` and duplicate
+  unchanged percentages are ignored.
 
 ## Extract-vs-Clone Decision
 
 This module intentionally clones the small RayNeo on-glasses runtime pattern
 instead of extracting a shared base class. That keeps RayNeo behavior unchanged
-while INMO-specific deltas are still being hardware validated. A mechanical
-shared base for Camera2/audio/display helpers is a reasonable 0.3 refactor once
-both runtimes have stable device coverage.
+while INMO-specific deltas are still being hardware validated. The video-stream
+Camera2 helper is also duplicated per runtime module because both artifacts ship
+together in `universal-full`; sharing via a `srcDir` trick would create
+duplicate classes. A mechanical shared base for Camera2/audio/display/video
+helpers is a reasonable 0.3 refactor once both runtimes have stable device
+coverage.
 
 ================================================================================
 Source: devices/device-omi/README.md
@@ -1985,8 +2181,10 @@ This module integrates **Omi Glass** into the unified `xg-glass` API surface.
   - Audio input (microphone streaming) over BLE – surfaced via `startMicrophone`.
   - Photo capture over BLE – surfaced via `capturePhoto`.
   - Tap events when the connected device exposes the Omi DevKit button service.
+  - Battery-level events when the connected device exposes the standard BLE Battery Service.
   - No display or audio playback primitives are exposed in the public BLE docs, so:
     - `display` returns `GlassesError.Unsupported`.
+    - `displayImage` uses the core default `GlassesError.Unsupported`.
     - `playAudio` returns `GlassesError.Unsupported`.
 
 ### Usage
@@ -1997,6 +2195,17 @@ This module integrates **Omi Glass** into the unified `xg-glass` API surface.
 
 ### Notes
 
+- `startMicrophone` reads the device's audio-codec characteristic and waits for the
+  notification subscription to be confirmed before returning a session. Codec IDs
+  `0` / `1` report PCM16 / PCM8; `20` / `21` report Opus, without transcoding or
+  assuming a fixed Opus frame duration. Missing or unknown codec IDs return
+  `GlassesError.Unsupported`; failed reads or subscriptions return an error.
+- GATT audio operations use `OmiOptions.gattOperationTimeoutMs` (5 seconds by
+  default). A timed-out or cancelled in-flight audio operation closes the BLE
+  connection so a delayed callback cannot complete a later request. Reconnect
+  before retrying after such a timeout. Starting a second active microphone
+  returns `GlassesError.Busy`.
+
 - The current implementation focuses on **audio input** from Omi Glass using the documented
   BLE Audio Service and codec information from the Omi SDK report.
   Host-side apps are expected to decode Opus or PCM as needed and forward audio to their
@@ -2005,6 +2214,13 @@ This module integrates **Omi Glass** into the unified `xg-glass` API surface.
   flips to `true` only when the connected peripheral exposes service
   `23BA7924-0000-1000-7450-346EAC492E92` and characteristic
   `23BA7925-0000-1000-7450-346EAC492E92`.
+- Battery events are gated on service discovery, not model/name matching. `supportsBatteryEvents`
+  flips to `true` only when the connected peripheral exposes the standard BLE Battery Service
+  `0000180F-0000-1000-8000-00805F9B34FB` and Battery Level characteristic
+  `00002A19-0000-1000-8000-00805F9B34FB`. The Android adapter enables notifications behind
+  its serialized GATT operation mutex, rolls capability back if CCCD enablement fails, reads the
+  initial level, and emits later notifications as `GlassesEvent.BatteryLevel(percent)` with
+  percent clamped to `0..100`.
 - `supportsLongPressEvents` intentionally remains `false`: only legacy Omi firmware emits
   button code `3`, while post-2026-01 firmware powers off silently on a hold of at least
   three seconds. The adapter still maps code `3` to `GlassesEvent.LongPress` for field
@@ -2024,6 +2240,9 @@ This module integrates **Omi Glass** into the unified `xg-glass` API surface.
 - On legacy firmware only, confirm button code `3` emits `GlassesEvent.LongPress` while
   `client.capabilities.supportsLongPressEvents` remains `false`.
 - Confirm button release code `5` is ignored except for rate-limited diagnostic logs.
+- Confirm `client.capabilities.supportsBatteryEvents == true` only after the standard BLE Battery Service is discovered.
+- Confirm `client.capabilities.supportsBatteryEvents` returns to `false` if Battery Level notification enablement fails.
+- Confirm the initial Battery Level read and later notifications emit `GlassesEvent.BatteryLevel(percent)`.
 
 ================================================================================
 Source: devices/device-omi-ios/README.md
@@ -2038,14 +2257,33 @@ This module integrates Omi over CoreBluetooth into the unified `xg-glass` API su
   - Audio input over BLE via `startMicrophone`.
   - Photo capture over BLE via `capturePhoto`.
   - Tap events when the connected device exposes the Omi DevKit button service.
+  - Battery-level events when the connected device exposes the standard BLE Battery Service.
   - No display or audio playback primitives are exposed by the Omi BLE services.
+    `displayImage` therefore uses the core default `GlassesError.Unsupported`.
 
 ### Notes
+
+- `startMicrophone` reads the device's audio-codec characteristic and waits for the
+  notification subscription to be confirmed before returning a session. Codec IDs
+  `0` / `1` report PCM16 / PCM8; `20` / `21` report Opus, without transcoding or
+  assuming a fixed Opus frame duration. Missing or unknown codec IDs return
+  `GlassesError.Unsupported`; failed reads or subscriptions return an error.
+- GATT audio operations use `OmiOptions.gattOperationTimeoutMs` (5 seconds by
+  default). A timed-out or cancelled in-flight audio operation closes the BLE
+  connection so a delayed callback cannot complete a later request. Reconnect
+  before retrying after such a timeout. Starting a second active microphone
+  returns `GlassesError.Busy`.
 
 - Button events are gated on service discovery, not model/name matching. `supportsTapEvents`
   flips to `true` only when the connected peripheral exposes service
   `23BA7924-0000-1000-7450-346EAC492E92` and characteristic
   `23BA7925-0000-1000-7450-346EAC492E92`.
+- Battery events are gated on service discovery, not model/name matching. `supportsBatteryEvents`
+  flips to `true` only when the connected peripheral exposes the standard BLE Battery Service
+  `0000180F-0000-1000-8000-00805F9B34FB` and Battery Level characteristic
+  `00002A19-0000-1000-8000-00805F9B34FB`. The CoreBluetooth adapter rolls capability back if
+  notification enablement fails, reads the initial level after notifications are enabled, and emits
+  later updates as `GlassesEvent.BatteryLevel(percent)` with percent clamped to `0..100`.
 - `supportsLongPressEvents` intentionally remains `false`: only legacy Omi firmware emits
   button code `3`, while post-2026-01 firmware powers off silently on a hold of at least
   three seconds. The adapter still maps code `3` to `GlassesEvent.LongPress` for field
@@ -2061,6 +2299,109 @@ This module integrates Omi over CoreBluetooth into the unified `xg-glass` API su
 - On legacy firmware only, confirm button code `3` emits `GlassesEvent.LongPress` while
   `client.capabilities.supportsLongPressEvents` remains `false`.
 - Confirm button release code `5` is ignored except for rate-limited diagnostic logs.
+- Confirm `client.capabilities.supportsBatteryEvents == true` only after the standard BLE Battery Service is discovered.
+- Confirm `client.capabilities.supportsBatteryEvents` returns to `false` if Battery Level notification enablement fails.
+- Confirm the initial Battery Level read and later notifications emit `GlassesEvent.BatteryLevel(percent)`.
+
+================================================================================
+Source: devices/device-rayneo-runtime/README.md
+================================================================================
+# RayNeo Runtime Adapter
+
+`device-rayneo-runtime` is the on-glasses Android runtime adapter for RayNeo
+glasses. It runs inside the glasses app process and uses stock Android APIs for
+camera, display, microphone, playback, and battery state.
+
+## What Works
+
+- Camera capture through Camera2.
+- JPEG video streaming through Camera2 repeating requests.
+- Text display through a pluggable `RayNeoDisplaySink`; the default sink shows a
+  Toast.
+- Microphone capture through the shared Android `AudioRecord` helper.
+- Raw/encoded audio playback through the shared Android audio helpers.
+- Battery-level events from Android's on-device battery APIs.
+
+## Battery Events
+
+`supportsBatteryEvents` is always `true` because the runtime runs on the glasses.
+On connect, the adapter registers `ACTION_BATTERY_CHANGED`, consumes the sticky
+initial broadcast, falls back to `BatteryManager.BATTERY_PROPERTY_CAPACITY` if
+needed, and emits `GlassesEvent.BatteryLevel(percent)` only when the integer
+percentage changes by at least 1%. Percent values are clamped to `0..100`.
+
+## Video Streaming Behavior
+
+Phase 1 streaming is JPEG-only. Requests for `YUV_420_888`, `NV21`,
+`RGBA_8888`, or `META_RAW` fail fast with `GlassesError.Unsupported`.
+
+Only one video stream may be active per client. A second `startVideoStream()`
+returns `GlassesError.Busy`. `stop()` and `disconnect()` end the stream with an
+end-of-stream frame.
+
+During an active stream, `capturePhoto()` does not touch the camera or return
+`GlassesError.Busy`. It returns the latest JPEG frame already produced by the
+stream, or waits up to `CaptureOptions.timeoutMs` for the first frame and then
+returns `GlassesError.Timeout("capturePhoto")`. The stream uses the same
+supported-JPEG-size negotiation as still capture and reports the selected
+resolution, JPEG encoding, fps tier, sequence, and timestamp in stream/frame
+metadata. Rotation remains `null`, matching RayNeo still capture behavior.
+
+## Hardware Verification Checklist
+
+- Confirm the runtime receives the sticky battery broadcast on the glasses.
+- Confirm battery changes emit `GlassesEvent.BatteryLevel(percent)` and duplicate
+  unchanged percentages are ignored.
+- Confirm Camera2 capture and repeating JPEG stream behavior, microphone
+  capture, and playback behavior on the target RayNeo hardware.
+
+## Extract-vs-Clone Decision
+
+This module intentionally keeps its Camera2 video-stream helper local instead of
+sharing source with INMO. Both runtime artifacts ship together in
+`universal-full`; sharing via a `srcDir` trick would create duplicate classes.
+A mechanical shared base for Camera2/audio/display/video helpers is a reasonable
+0.3 refactor once both runtimes have stable hardware coverage.
+
+================================================================================
+Source: devices/device-simulator/README.md
+================================================================================
+# Simulator Adapter
+
+`device-simulator` is the Android Emulator adapter for local development
+without glasses hardware. It can use the emulator camera or a video file passed
+through the CLI with `--local_video` / `--video_url`.
+
+## What Works
+
+- Photo capture through CameraX `ImageCapture`, or from the current playback
+  position of the configured simulator video file.
+- JPEG video streaming through `startVideoStream()`, using the same camera or
+  video-file source as `capturePhoto()`.
+- Text display through the generated host app display sink.
+- PNG/JPEG image display through `displayImage`.
+- Microphone capture through the shared Android `AudioRecord` helper.
+- Text-to-speech and raw/encoded audio playback through Android media APIs.
+- Synthetic tap, long-press, and battery events for hardware-free tests.
+
+## Video Streaming Behavior
+
+Phase 1 streaming is JPEG-only. Requests for `YUV_420_888`, `NV21`,
+`RGBA_8888`, or `META_RAW` fail fast with `GlassesError.Unsupported`.
+
+Only one video stream may be active per client. A second `startVideoStream()`
+returns `GlassesError.Busy`. `stop()` and `disconnect()` end the stream with an
+end-of-stream frame.
+
+During an active stream, `capturePhoto()` does not touch the camera or video
+source directly. It returns the latest JPEG frame already produced by the
+stream, or waits up to `CaptureOptions.timeoutMs` for the first frame and then
+returns `GlassesError.Timeout("capturePhoto")`.
+
+`VideoFrameRateTier` maps to tiered frame intervals: `SLOW` 1 fps, `LOW` 3 fps,
+`MEDIUM` 8 fps, `HIGH` 15 fps, and `NATIVE` the video metadata fps when
+available, otherwise 15 fps. The session reports the actual JPEG format and fps
+in `VideoStreamSession.format`.
 
 ================================================================================
 Source: docs/adding-a-device-adapter.md
@@ -2233,19 +2574,19 @@ For the full simulator smoke path used by nightly CI, run `scripts/sim-e2e.sh`; 
 
 Use the current checked-in toolchain:
 
-- Gradle wrapper: `9.3.1`.
-- Android Gradle Plugin: `9.1.1`.
+- Gradle wrapper: `9.6.1`.
+- Android Gradle Plugin: `9.2.1`.
 - Kotlin Gradle plugin: `2.4.0`.
 - Android compileSdk: `36`; minSdk: `28`, except Meta and the RayNeo glasses host require minSdk `29`.
 - JDK 17 or newer. The Android Studio bundled JBR is known to work.
 - Python 3.9+ for the CLI.
-- macOS plus Xcode 15.4+ for iOS/Kotlin and Swift Package work.
+- macOS plus Xcode 26.4+ for iOS/Kotlin and Swift Package work.
 
 The Android Studio JBR path used by maintainers on this Mac is `/Applications/Android Studio.app/Contents/jbr/Contents/Home`.
 
 ## Optional Device Gates
 
-- Meta Android depends on Meta DAT artifacts hosted on GitHub Packages. If you have access, put a GitHub token with `read:packages` in `~/.gradle/gradle.properties` as `github_token=...`. Without the token, the Gradle settings auto-exclude `:device-meta`.
+- Meta Android uses the Meta DAT artifacts from Maven Central. No token is needed.
 - Frame embedded Android work needs Flutter because the runtime uses Flutter add-to-app. Maven consumers get the Frame bridge API; the current working Frame integration uses the source/CLI flow.
 - RayNeo host builds need the vendor AARs described in `third_party/rayneo/aar/README.md`.
 
@@ -2271,6 +2612,9 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
     :device-android-xr:compileDebugKotlin \
     :device-frame-flutter:compileDebugKotlin \
     :device-inmo-runtime:testDebugUnitTest \
+    :device-rayneo-runtime:testDebugUnitTest \
+    :device-rokid:testDebugUnitTest \
+    :device-omi:testDebugUnitTest \
     :device-even:testAndroidHostTest \
     :app-contract:testAndroidHostTest \
     :core-android:testDebugUnitTest \
@@ -2287,6 +2631,11 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
     :device-omi-ios:iosSimulatorArm64Test \
     :app-contract:assembleXgGlassKitXCFramework
 ```
+
+Then run `bash scripts/test-swift-operations.sh` and
+`bash scripts/check-swift-package.sh` to verify the Swift adapters against the
+current Kotlin binary. Kotlin-only compilation cannot detect Swift API drift.
+Run `./gradlew :build-logic:test` for RayNeo host SDK upgrade/checksum regressions.
 
 CLI install, tests, and smoke checks:
 
@@ -2316,7 +2665,7 @@ Start with the porting guide: [Adding a Device Adapter](docs/adding-a-device-ada
 
 Before starting an iOS adapter, also read `docs/ios-device-support.md`. Open BLE or public vendor SDKs are candidates; Wi-Fi Direct, adb-only flows, or closed licensed transports may be platform-gated.
 
-Community device contributions are welcome. Good starter tasks are tagged with the [good first issue](https://github.com/hkust-spark/xg-glass-sdk/labels/good%20first%20issue) label. If you can validate hardware, join the call-for-testers thread: https://github.com/hkust-spark/xg-glass-sdk/issues/63.
+Community device contributions are welcome. If you can validate hardware, join the call-for-testers thread: https://github.com/hkust-spark/xg-glass-sdk/issues/63.
 
 For a new device proposal, include:
 

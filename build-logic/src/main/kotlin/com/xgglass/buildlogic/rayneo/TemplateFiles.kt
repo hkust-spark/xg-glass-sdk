@@ -7,7 +7,7 @@ internal data class TemplateFile(
 
 internal object RayneoHostTemplate {
     // Bump this if you change any template content so the generator knows when to refresh.
-    const val TEMPLATE_VERSION = 27
+    const val TEMPLATE_VERSION = 28
 
     fun files(): List<TemplateFile> = listOf(
         TemplateFile(
@@ -47,8 +47,8 @@ internal object RayneoHostTemplate {
             }
 
             dependencies {
-                // RayNeo official SDK AARs (copied by the Gradle plugin into libs/)
-                implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+                // Managed by syncRayneoMercuryAars; obsolete SDK versions are removed.
+                implementation(fileTree(mapOf("dir" to "build/xgglass/rayneo-libs", "include" to listOf("*.aar"))))
 
                 implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
                 implementation("androidx.appcompat:appcompat:1.7.0")
@@ -56,10 +56,10 @@ internal object RayneoHostTemplate {
                 implementation("com.google.android.material:material:1.12.0")
 
                 // RayNeo glasses-side runtime client (Camera2 capture + display sink)
-                implementation("io.github.hkust-spark:xgglass-device-rayneo-runtime:0.2.1")
+                implementation("io.github.hkust-spark:xgglass-device-rayneo-runtime:0.3.0")
 
                 // Entry contracts
-                implementation("io.github.hkust-spark:xgglass-app-contract:0.2.1")
+                implementation("io.github.hkust-spark:xgglass-app-contract:0.3.0")
 
                 // Developer's shared logic module (filled by plugin)
                 implementation(project("__XG_LOGIC_PROJECT__"))

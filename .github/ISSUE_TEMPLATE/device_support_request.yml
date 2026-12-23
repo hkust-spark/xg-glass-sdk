@@ -1,7 +1,7 @@
 name: Device support request
 description: Request or help with support for a new smart-glasses device.
 title: "device: "
-labels: ["device-support"]
+labels: ["new glasses"]
 body:
   - type: input
     id: vendor-model

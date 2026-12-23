@@ -8,14 +8,33 @@ This module integrates Omi over CoreBluetooth into the unified `xg-glass` API su
   - Audio input over BLE via `startMicrophone`.
   - Photo capture over BLE via `capturePhoto`.
   - Tap events when the connected device exposes the Omi DevKit button service.
+  - Battery-level events when the connected device exposes the standard BLE Battery Service.
   - No display or audio playback primitives are exposed by the Omi BLE services.
+    `displayImage` therefore uses the core default `GlassesError.Unsupported`.
 
 ### Notes
+
+- `startMicrophone` reads the device's audio-codec characteristic and waits for the
+  notification subscription to be confirmed before returning a session. Codec IDs
+  `0` / `1` report PCM16 / PCM8; `20` / `21` report Opus, without transcoding or
+  assuming a fixed Opus frame duration. Missing or unknown codec IDs return
+  `GlassesError.Unsupported`; failed reads or subscriptions return an error.
+- GATT audio operations use `OmiOptions.gattOperationTimeoutMs` (5 seconds by
+  default). A timed-out or cancelled in-flight audio operation closes the BLE
+  connection so a delayed callback cannot complete a later request. Reconnect
+  before retrying after such a timeout. Starting a second active microphone
+  returns `GlassesError.Busy`.
 
 - Button events are gated on service discovery, not model/name matching. `supportsTapEvents`
   flips to `true` only when the connected peripheral exposes service
   `23BA7924-0000-1000-7450-346EAC492E92` and characteristic
   `23BA7925-0000-1000-7450-346EAC492E92`.
+- Battery events are gated on service discovery, not model/name matching. `supportsBatteryEvents`
+  flips to `true` only when the connected peripheral exposes the standard BLE Battery Service
+  `0000180F-0000-1000-8000-00805F9B34FB` and Battery Level characteristic
+  `00002A19-0000-1000-8000-00805F9B34FB`. The CoreBluetooth adapter rolls capability back if
+  notification enablement fails, reads the initial level after notifications are enabled, and emits
+  later updates as `GlassesEvent.BatteryLevel(percent)` with percent clamped to `0..100`.
 - `supportsLongPressEvents` intentionally remains `false`: only legacy Omi firmware emits
   button code `3`, while post-2026-01 firmware powers off silently on a hold of at least
   three seconds. The adapter still maps code `3` to `GlassesEvent.LongPress` for field
@@ -31,3 +50,6 @@ This module integrates Omi over CoreBluetooth into the unified `xg-glass` API su
 - On legacy firmware only, confirm button code `3` emits `GlassesEvent.LongPress` while
   `client.capabilities.supportsLongPressEvents` remains `false`.
 - Confirm button release code `5` is ignored except for rate-limited diagnostic logs.
+- Confirm `client.capabilities.supportsBatteryEvents == true` only after the standard BLE Battery Service is discovered.
+- Confirm `client.capabilities.supportsBatteryEvents` returns to `false` if Battery Level notification enablement fails.
+- Confirm the initial Battery Level read and later notifications emit `GlassesEvent.BatteryLevel(percent)`.

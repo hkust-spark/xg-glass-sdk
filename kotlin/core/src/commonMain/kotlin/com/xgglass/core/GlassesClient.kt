@@ -34,6 +34,19 @@ interface GlassesClient {
     suspend fun display(text: String, options: DisplayOptions = DisplayOptions()): Result<Unit>
 
     /**
+     * Display an encoded PNG/JPEG image on the glasses.
+     *
+     * The default implementation keeps third-party clients source-compatible:
+     * devices that do not implement image display report [GlassesError.Unsupported].
+     */
+    suspend fun displayImage(
+        image: DisplayImage,
+        options: DisplayImageOptions = DisplayImageOptions(),
+    ): Result<Unit> = Result.failure(
+        GlassesError.Unsupported("${model.name} does not support displayImage; check DeviceCapabilities.canDisplayImages")
+    )
+
+    /**
      * Play audio on the glasses.
      *
      * - [AudioSource.Tts]: text → on-device TTS. Requires [DeviceCapabilities.canPlayTts].
@@ -54,4 +67,17 @@ interface GlassesClient {
      * - Implementations may require permissions (e.g. RECORD_AUDIO); the host app is responsible.
      */
     suspend fun startMicrophone(options: MicrophoneOptions = MicrophoneOptions()): Result<MicrophoneSession>
+
+    /**
+     * Start camera frame streaming and return a session that emits video frames.
+     *
+     * The default implementation keeps existing clients binary/source-compatible: devices that do
+     * not implement video streaming report [GlassesError.Unsupported].
+     */
+    suspend fun startVideoStream(options: VideoStreamOptions = VideoStreamOptions()): Result<VideoStreamSession> =
+        Result.failure(
+            GlassesError.Unsupported(
+                "${model.name} does not support startVideoStream; check DeviceCapabilities.canStreamVideo"
+            )
+        )
 }

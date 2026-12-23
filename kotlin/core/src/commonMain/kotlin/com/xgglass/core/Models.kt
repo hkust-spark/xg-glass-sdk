@@ -37,8 +37,17 @@ data class DeviceCapabilities(
     /** True when apps may call [GlassesClient.display]. */
     val canDisplayText: Boolean = true,
 
+    /** True when apps may call [GlassesClient.displayImage]. */
+    val canDisplayImages: Boolean = false,
+
     /** True when apps may call [GlassesClient.startMicrophone]. */
     val canRecordAudio: Boolean = false,
+
+    /** True when apps may call [GlassesClient.startVideoStream]. */
+    val canStreamVideo: Boolean = false,
+
+    /** Video encodings the adapter can emit from [GlassesClient.startVideoStream]. */
+    val supportedVideoFormats: List<VideoFrameEncoding> = emptyList(),
 
     /** Device can render text-to-speech via a built-in TTS engine (e.g. Rokid). */
     val canPlayTts: Boolean = false,
@@ -51,6 +60,9 @@ data class DeviceCapabilities(
 
     /** True when apps may observe physical long-press gestures in [GlassesClient.events]. */
     val supportsLongPressEvents: Boolean = false,
+
+    /** True when apps may observe glasses battery percentages in [GlassesClient.events]. */
+    val supportsBatteryEvents: Boolean = false,
 
     /** True when repeated [DisplayMode.APPEND] or forced updates are suitable for streamed text. */
     val supportsStreamingTextUpdates: Boolean = false,
@@ -93,6 +105,41 @@ data class DisplayOptions(
     val mode: DisplayMode = DisplayMode.REPLACE,
     /** If true, bypass any throttling/dedup logic in the adapter. */
     val force: Boolean = false,
+)
+
+enum class ImageEncoding {
+    PNG,
+    JPEG,
+}
+
+enum class ImageScaleMode {
+    FIT,
+    FILL,
+    CENTER,
+}
+
+data class DisplayImage(
+    /** PNG- or JPEG-encoded bytes. Adapters decode into native image objects. */
+    val bytes: ByteArray,
+    val encoding: ImageEncoding,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DisplayImage) return false
+
+        return bytes.contentEquals(other.bytes) &&
+            encoding == other.encoding
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + encoding.hashCode()
+        return result
+    }
+}
+
+data class DisplayImageOptions(
+    val scaleMode: ImageScaleMode = ImageScaleMode.FIT,
 )
 
 data class CapturedImage(
