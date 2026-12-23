@@ -7,7 +7,10 @@ import android.media.AudioTrack
 import com.xgglass.core.AudioEncoding
 import com.xgglass.core.GlassesError
 import com.xgglass.core.PcmFormat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 
 suspend fun playPcmViaAudioTrack(
@@ -64,17 +67,21 @@ suspend fun playPcmViaAudioTrack(
                 runCatching { track.preferredDevice = preferredDevice }
             }
             track.play()
-            var written = 0
-            while (written < playbackData.size) {
-                val n = track.write(playbackData, written, minOf(4096, playbackData.size - written))
-                if (n <= 0) throw GlassesError.Transport("AudioTrack.write failed: $n")
-                written += n
+            // write() blocks while the buffer drains, so keep it off the caller's (often main) thread.
+            withContext(Dispatchers.IO) {
+                var written = 0
+                while (written < playbackData.size) {
+                    ensureActive()
+                    val n = track.write(playbackData, written, minOf(4096, playbackData.size - written))
+                    if (n <= 0) throw GlassesError.Transport("AudioTrack.write failed: $n")
+                    written += n
+                }
             }
             val bytesPerSample = if (encoding == android.media.AudioFormat.ENCODING_PCM_16BIT) 2 else 1
-            val bytesPerSecond = sampleRate.toLong() * channels * bytesPerSample
-            if (bytesPerSecond > 0) {
-                delay(data.size * 1000L / bytesPerSecond + 200L)
-            }
+            val totalFrames = playbackData.size.toLong() / (channels.coerceAtLeast(1) * bytesPerSample)
+            // The head position is an unsigned 32-bit frame counter.
+            val playedFrames = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            delay(remainingPlaybackMs(totalFrames, playedFrames, sampleRate) + 200L)
         } finally {
             runCatching { track.stop() }
             track.release()
@@ -86,6 +93,12 @@ suspend fun playPcmViaAudioTrack(
     } catch (e: Exception) {
         Result.failure(e)
     }
+}
+
+/** Time left to play once everything is written; most of a long clip has already been heard by then. */
+internal fun remainingPlaybackMs(totalFrames: Long, playedFrames: Long, sampleRate: Int): Long {
+    if (sampleRate <= 0) return 0L
+    return (totalFrames - playedFrames).coerceIn(0L, totalFrames.coerceAtLeast(0L)) * 1000L / sampleRate
 }
 
 fun rayNeoPcmBufferSize(minBuffer: Int): Int {
