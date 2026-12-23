@@ -36,13 +36,6 @@ fun _escapeForBuildConfig(s: String): String =
 
 val rokidClientSecret = _propOrEnv("rokid.clientSecret", "ROKID_CLIENT_SECRET")
 val rokidSnRawName = _propOrEnv("rokid.snRawName", "ROKID_SN_RAW_NAME")
-val metaGithubToken = (
-    providers.gradleProperty("github_token").orNull
-        ?: providers.environmentVariable("GITHUB_TOKEN").orNull
-        ?: ""
-).trim()
-val hasMetaDatAccess = metaGithubToken.isNotEmpty()
-val appMinSdk = if (hasMetaDatAccess) 29 else 28
 
 android {
     namespace = "com.example.xgglassapp"
@@ -50,7 +43,11 @@ android {
 
     defaultConfig {
         applicationId = "com.example.xgglassapp"
-        minSdk = appMinSdk
+        minSdk = 28
+        // xg:device:meta:begin
+        // The Meta DAT SDK requires API 29.
+        minSdk = 29
+        // xg:device:meta:end
         targetSdk = 34
         versionCode = 1
         versionName = "0.0.1"

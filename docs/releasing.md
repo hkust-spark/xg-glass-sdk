@@ -22,18 +22,16 @@ This repository publishes the Android/Kotlin SDK artifacts under:
 - `io.github.hkust-spark:xgglass-device-frame-flutter:0.3.0`
 
 `xgglass-device-meta` is intentionally published as an optional artifact. The
-aggregate `universal` artifact does not depend on it, so consumers can resolve
-`io.github.hkust-spark:xgglass-universal:0.3.0` without access to the Meta
-GitHub Packages repository. Consumers that explicitly add `xgglass-device-meta`
-must also add Meta's GitHub Packages repository and provide a `read:packages`
-token.
+aggregate `universal` artifact does not depend on it, which keeps the Meta DAT
+SDK and its minSdk 29 requirement out of apps that do not need them. Meta DAT
+resolves from Maven Central.
 
 `device-android-xr` is a non-functional preview scaffold and is not published.
 
 `universal-full` is a dev-only aggregate used by the CLI template through the
-composite build. It depends on the published-shape `universal` module and, when
-available in the SDK checkout, conditionally adds `device-meta` and the
-embedded-Flutter Frame adapter. It is not published to Maven Central.
+composite build. It depends on the published-shape `universal` module and
+`device-meta`, and adds the embedded-Flutter Frame adapter when it is available
+in the SDK checkout. It is not published to Maven Central.
 
 The `core` Kotlin Multiplatform publication also emits platform artifacts such
 as `core-kmp-android`, `core-iosarm64`, and `core-iossimulatorarm64` as Gradle
@@ -70,8 +68,6 @@ Also prepare:
 - PyPI token for `twine upload`.
 - `gh` authenticated for the `hkust-spark/xg-glass-sdk` repository.
 - A GPG key whose public key has been published to public keyservers.
-- Optional Meta GitHub Packages token (`github_token` Gradle property or
-  `GITHUB_TOKEN`) for local Meta adapter verification.
 
 ## 1. Bump Version
 

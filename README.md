@@ -10,7 +10,7 @@ Easy, fast, glasses application development for everyone
 <a href="https://github.com/hkust-spark/xg-glass-sdk/actions/workflows/ci.yml"><img src="https://github.com/hkust-spark/xg-glass-sdk/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 <a href="https://central.sonatype.com/artifact/io.github.hkust-spark/xgglass-universal"><img src="https://img.shields.io/maven-central/v/io.github.hkust-spark/xgglass-universal" alt="Maven Central"></a>
 <a href="https://pypi.org/project/xg-glass/"><img src="https://img.shields.io/pypi/v/xg-glass" alt="PyPI"></a>
-<a href="./docs/swift-package.md"><img src="https://img.shields.io/badge/Swift_Package-iOS_16%2B-F05138?logo=swift" alt="Swift Package"></a>
+<a href="./docs/swift-package.md"><img src="https://img.shields.io/badge/Swift_Package-iOS_17.2%2B-F05138?logo=swift" alt="Swift Package"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
 </p>
 
@@ -60,7 +60,7 @@ Choose one installation channel depending on the platform you are targeting.
 
 #### Android (Maven Central)
 
-Use Maven Central for normal Android apps. SDK artifacts use group `io.github.hkust-spark`, version `0.2.1`, and prefixed artifact IDs such as `xgglass-universal`, `xgglass-core`, and `xgglass-device-meta`. Note that the Maven group is only the distribution namespace — Kotlin packages in code are `com.xgglass.*` (for example `import com.xgglass.core.GlassesClient`).
+Use Maven Central for normal Android apps. SDK artifacts use group `io.github.hkust-spark`, version `0.3.0`, and prefixed artifact IDs such as `xgglass-universal`, `xgglass-core`, and `xgglass-device-meta`. Note that the Maven group is only the distribution namespace — Kotlin packages in code are `com.xgglass.*` (for example `import com.xgglass.core.GlassesClient`).
 
 New to the SDK? Follow [Your First App (Android)](./docs/getting-started-android.md).
 
@@ -95,46 +95,24 @@ dependencies {
 
 #### Meta opt-in for Android
 
-Meta is intentionally separate from `xgglass-universal`. Add `xgglass-device-meta` and Meta's GitHub Packages repository, then provide a GitHub username and token with `read:packages` scope.
-
-```properties
-# ~/.gradle/gradle.properties
-github_user=YOUR_GITHUB_USERNAME
-github_token=ghp_xxxxxxxxxxxxx
-```
+Meta is intentionally separate from `xgglass-universal`. Add `xgglass-device-meta` next to it. The Meta DAT SDK is on Maven Central, so no extra repository or token is needed.
 
 ```kotlin
-// settings.gradle.kts
-val metaGithubUser = providers.gradleProperty("github_user").orNull
-    ?: providers.environmentVariable("GITHUB_ACTOR").orNull
-    ?: ""
-val metaGithubToken = providers.gradleProperty("github_token").orNull
-    ?: providers.environmentVariable("GITHUB_TOKEN").orNull
-    ?: ""
-
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-        maven {
-            url = uri("https://maven.pkg.github.com/facebook/meta-wearables-dat-android")
-            credentials {
-                username = metaGithubUser
-                password = metaGithubToken
-            }
-        }
-    }
-}
-
 // your app module's build.gradle.kts
 dependencies {
     implementation("io.github.hkust-spark:xgglass-device-meta:0.3.0")
 }
 ```
 
+The published `0.3.0` adapter uses DAT `0.8.0`. The DAT `0.9.0` migration is in
+the unreleased source branch; see the [migration notes](./docs/sdk-maintenance-2026-09.md)
+before testing it from a local checkout.
+
 #### iOS (Swift Package)
 
-The Swift Package is hosted from this repository and requires iOS 16+. It publishes `XgGlass` for the core API plus Simulator/Omi adapters, and `XgGlassMeta` for the Meta adapter with Meta DAT 0.8.0.
+The Swift Package is hosted from this repository and requires iOS 17.2+. It publishes `XgGlass` for the core API plus Simulator/Omi adapters, and `XgGlassMeta` for the Meta adapter with Meta DAT 0.9.0.
+
+These requirements describe the unreleased source branch. Release `0.3.0` uses Meta DAT `0.8.0` and iOS 16; the DAT `0.9.0` migration and iOS 17.2 minimum will ship in the next minor release. See the [migration and validation notes](./docs/sdk-maintenance-2026-09.md).
 
 ```swift
 // Package.swift
@@ -152,7 +130,10 @@ targets: [
 ]
 ```
 
-The `XgGlassKit` binary is downloaded automatically from the GitHub Release for the version you depend on — no local build step is needed. See [Swift Package setup](./docs/swift-package.md) and [iOS device support](./docs/ios-device-support.md).
+The version-based dependency above consumes published releases and does not yet
+include the source fixes. The current source manifest also retains the `0.3.0`
+`XgGlassKit` binary URL; testing Kotlin changes requires a local XCFramework.
+See [Swift Package setup](./docs/swift-package.md) and [iOS device support](./docs/ios-device-support.md).
 Start with the [Swift Package quick start](./docs/swift-package.md#quick-start).
 
 #### CLI (PyPI)
@@ -193,7 +174,7 @@ Valid values are `rokid`, `rayneo`, `meta`, `frame`, `omi`, `even`, `inmo`, `sim
 | Channel | Works from the channel | Notes |
 | --- | --- | --- |
 | Android Maven `xgglass-universal` | Rokid, RayNeo, INMO Air3, Simulator, Omi, Even Realities G1, Frame bridge API | Frame is only the bridge API from Maven; a working Frame integration needs the source/CLI flow because the embedded Flutter module is not published. INMO Air3 and Even G1 hardware validation are pending; other hardware validation varies by device. |
-| Android Maven `xgglass-device-meta` | Meta | Opt-in artifact. Requires Meta's GitHub Packages repository and a GitHub token with `read:packages`. |
+| Android Maven `xgglass-device-meta` | Meta | Opt-in artifact. Requires minSdk 29. |
 | iOS Swift Package | Simulator, Omi, Even Realities G1, Meta | Frame is sample-only through Flutter add-to-app. Even G1 and Meta HFP microphone hardware validation are pending. Rokid and RayNeo are not available on iOS today; see [iOS device support](./docs/ios-device-support.md). |
 | CLI/source flow | Android generated projects, Simulator, and current Frame integration | Use this path for Frame today. The template wires `device-frame-embedded` and the Flutter module from the SDK checkout. |
 
@@ -241,7 +222,7 @@ Supported toolchains:
 - Android compileSdk 36.
 - JDK 17+.
 - Building from source needs Kotlin 2.4+ and Android Gradle Plugin 9.x.
-- iOS 16+ with Xcode 15.4+.
+- iOS 17.2+ with Xcode 26.4+.
 - CLI Python 3.9+ on macOS/Linux.
 
 Per-device hardware-validation status is listed in the device table above.

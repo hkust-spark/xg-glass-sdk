@@ -7,7 +7,6 @@ import com.xgglass.core.VideoFrame
 import com.xgglass.core.VideoFrameRateTier
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal object InmoVideoStreamPolicy {
     fun framesPerSecond(tier: VideoFrameRateTier): Int =
@@ -25,16 +24,48 @@ internal object InmoVideoStreamPolicy {
     }
 }
 
-internal class InmoSingleVideoStreamGate {
-    private val active = AtomicBoolean(false)
+/**
+ * Owns the single active stream from the moment its camera starts opening, so that stopping the
+ * session always reaches the camera, even before the first frame.
+ */
+internal class InmoVideoStreamSlot<S : Any, H : Any> {
+    private val lock = Any()
+    private var active = false
+    private var session: S? = null
+    private var handle: H? = null
 
-    fun tryAcquire(): Boolean = active.compareAndSet(false, true)
-
-    fun release() {
-        active.set(false)
+    fun tryAcquire(): Boolean = synchronized(lock) {
+        if (active) false else true.also { active = true }
     }
 
-    fun isActive(): Boolean = active.get()
+    fun isActive(): Boolean = synchronized(lock) { active }
+
+    fun attachSession(newSession: S) = synchronized(lock) { session = newSession }
+
+    /** Returns false when [owner] was already stopped; the camera must then not be opened. */
+    fun attachHandle(owner: S, newHandle: H): Boolean = synchronized(lock) {
+        if (session !== owner) false else true.also { handle = newHandle }
+    }
+
+    /**
+     * If [owner] still owns the slot, runs [stop] and then frees the slot. Later calls do nothing.
+     * The handle is null when the camera was never opened.
+     */
+    fun close(owner: S, stop: (H?) -> Unit) {
+        val owned = synchronized(lock) {
+            if (session !== owner) return
+            session = null
+            handle.also { handle = null }
+        }
+        try {
+            stop(owned)
+        } finally {
+            release()
+        }
+    }
+
+    /** Frees a slot whose start failed before a session was attached. */
+    fun release() = synchronized(lock) { active = false }
 }
 
 internal class InmoVideoFrameCaptureCache {

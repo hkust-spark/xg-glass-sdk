@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import os
 import platform
 import shutil
@@ -307,10 +308,43 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     if sim_enabled:
         project_dir = Path(args.project).expanduser().resolve()
-        sim_video = _prepare_simulator_run_project(project_dir, args)
-        return _build_install_run_project(project_dir, args, ensure_simulator=True, sim_video=sim_video)
+        sim_video = _build_for_simulator(project_dir, args)
+        return _install_run_project(project_dir, args, ensure_simulator=True, sim_video=sim_video)
 
     return _run_project(args)
+
+
+def _build_for_simulator(project_dir: Path, args: argparse.Namespace) -> Path | None:
+    """Build with the simulator settings, then undo them so later builds target real glasses again."""
+    app_gradle = project_dir / "app" / "build.gradle.kts"
+    before = _read_text_or_empty(app_gradle)
+    patched = before
+    try:
+        try:
+            sim_video = _prepare_simulator_run_project(project_dir, args)
+        finally:
+            patched = _read_text_or_empty(app_gradle)
+        _build_project(project_dir, args)
+    finally:
+        if patched != before:
+            current = app_gradle.read_text(encoding="utf-8")
+            app_gradle.write_text(_undo_edits(current, before=before, patched=patched), encoding="utf-8")
+    return sim_video
+
+
+def _read_text_or_empty(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _undo_edits(current: str, *, before: str, patched: str) -> str:
+    """Revert only the before -> patched changes, keeping anything else edited in the meantime."""
+    old_lines = before.splitlines(keepends=True)
+    new_lines = patched.splitlines(keepends=True)
+    matcher = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
+    for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        if tag != "equal" and new_end > new_start:
+            current = current.replace("".join(new_lines[new_start:new_end]), "".join(old_lines[old_start:old_end]), 1)
+    return current
 
 
 def _prepare_simulator_run_project(project_dir: Path, args: argparse.Namespace) -> Path | None:
@@ -330,23 +364,36 @@ def _build_install_run_project(
     ensure_simulator: bool,
     sim_video: Path | None,
 ) -> int:
-    variant = getattr(args, "variant", "debug")
-    module = getattr(args, "module", "app")
-    config = getattr(args, "config", DEFAULT_CONFIG_FILE)
-    serial = getattr(args, "serial", None)
-    package = getattr(args, "package", None)
+    _build_project(project_dir, args)
+    return _install_run_project(project_dir, args, ensure_simulator=ensure_simulator, sim_video=sim_video)
 
+
+def _build_project(project_dir: Path, args: argparse.Namespace) -> None:
     cmd_build(
         argparse.Namespace(
             project=str(project_dir),
-            variant=variant,
-            module=module,
-            config=config,
+            variant=getattr(args, "variant", "debug"),
+            module=getattr(args, "module", "app"),
+            config=getattr(args, "config", DEFAULT_CONFIG_FILE),
             entry_class=None,
             sdk=None,
             rayneo_aar_dir=None,
         )
     )
+
+
+def _install_run_project(
+    project_dir: Path,
+    args: argparse.Namespace,
+    *,
+    ensure_simulator: bool,
+    sim_video: Path | None,
+) -> int:
+    variant = getattr(args, "variant", "debug")
+    module = getattr(args, "module", "app")
+    config = getattr(args, "config", DEFAULT_CONFIG_FILE)
+    serial = getattr(args, "serial", None)
+    package = getattr(args, "package", None)
 
     if ensure_simulator:
         _ensure_emulator_running(serial=serial)

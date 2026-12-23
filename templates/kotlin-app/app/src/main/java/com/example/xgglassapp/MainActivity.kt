@@ -599,7 +599,7 @@ class MainActivity : AppCompatActivity() {
             ) as GlassesClient
         } catch (_: ClassNotFoundException) {
             throw IllegalStateException(
-                "Meta DAT module is not available in this build. Set github_token in ~/.gradle/gradle.properties or export GITHUB_TOKEN, then sync again."
+                "The Meta adapter is not included in this build. Create the project with --devices meta, or keep the default all-device setup."
             )
         } catch (e: Exception) {
             throw IllegalStateException("Failed to create MetaWearablesGlassesClient: ${e.message}", e)

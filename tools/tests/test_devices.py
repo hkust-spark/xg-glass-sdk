@@ -247,6 +247,8 @@ def test_cmd_init_partial_even_simulator_filters_generated_files(
     assert "xgglass-device-rokid" not in app_gradle
     assert "xgglass-device-frame-embedded" not in app_gradle
     assert "xgglass-device-meta" not in app_gradle
+    assert "minSdk = 28" in app_gradle
+    assert "minSdk = 29" not in app_gradle
     assert "com.xgglass.rayneo.app" not in app_gradle
 
     activity = (
@@ -414,3 +416,29 @@ def _assert_no_device_markers(root: Path) -> None:
         if "xg:device:" in text:
             offenders.append(path.relative_to(root).as_posix())
     assert offenders == []
+
+
+@pytest.mark.parametrize("devices", [None, "all", "meta", "meta,simulator"])
+def test_generated_app_uses_min_sdk_29_when_meta_is_included(
+    monkeypatch, tmp_path, devices: str | None
+) -> None:
+    _disable_bootstrap(monkeypatch)
+    repo = Path(__file__).resolve().parents[2]
+    dst = tmp_path / "app"
+
+    code = commands.cmd_init(
+        argparse.Namespace(
+            dir=str(dst),
+            template=str(repo / "templates" / "kotlin-app"),
+            sdk=str(repo),
+            entry_class=_ENTRY_CLASS,
+            sim=False,
+            devices=devices,
+            no_shell_setup=True,
+        )
+    )
+
+    assert code == 0
+    app_gradle = (dst / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    assert "minSdk = 29" in app_gradle
+    assert "github_token" not in (dst / "settings.gradle.kts").read_text(encoding="utf-8")
