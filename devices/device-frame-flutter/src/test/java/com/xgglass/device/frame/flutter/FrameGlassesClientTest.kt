@@ -125,12 +125,9 @@ class FrameGlassesClientTest {
         val session = client.startMicrophone(MicrophoneOptions()).getOrThrow()
 
         val received = mutableListOf<AudioChunk>()
-        val collector = async {
-            withTimeout(300) {
-                session.audio.collect { chunk -> received += chunk }
-            }
+        val collector = async(start = CoroutineStart.UNDISPATCHED) {
+            session.audio.collect { chunk -> received += chunk }
         }
-        delay(50)
 
         client.disconnect()
         waitForState(client) { it is ConnectionState.Disconnected }
@@ -163,13 +160,18 @@ class FrameGlassesClientTest {
         val disconnectCalls get() = teardownCalls.count { it == "disconnect" }
         val stopMicrophoneCalls get() = teardownCalls.count { it == "stopMicrophone" }
 
+        // Reports its state like the real bridge. The client reads a bridge that is still
+        // Disconnected after connect() as a dropped connection.
         override suspend fun connect(): Result<Unit> {
+            state.value = FrameFlutterState.Connecting
             if (!connects) awaitCancellation()
+            state.value = FrameFlutterState.Connected
             return Result.success(Unit)
         }
 
         override suspend fun disconnect() {
             teardownCalls += "disconnect"
+            state.value = FrameFlutterState.Disconnected
         }
 
         override suspend fun capturePhoto(options: CaptureOptions): Result<CapturedImage> {
