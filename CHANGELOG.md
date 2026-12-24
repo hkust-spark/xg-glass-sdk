@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Optional `PreCaptureHintGlassesClient` wrapper in `com.xgglass.core` that asks an
+  app-supplied `PreCaptureHintHook` for a place hint when a photo is requested or a
+  video stream starts. It is off by default, never delays capture, takes the location
+  from the app, and reports `NoInformation` rather than allowed when nothing is known.
+  See `docs/pre-capture-hints.md`.
 - Regression coverage for Rokid connection/display/audio sessions, Omi GATT and
   codec negotiation, encoded-audio interruption, and Swift photo cancellation.
 - Swift adapter compilation against the current Kotlin XCFramework in iOS CI,

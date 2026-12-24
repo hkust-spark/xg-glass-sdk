@@ -199,6 +199,7 @@ For more details, see the following documentation:
 
 - [Developer Guide](https://xg.glass/developer-guide/)
 - [Your First App (Android)](./docs/getting-started-android.md)
+- [Optional Pre-Capture Hint Hook](./docs/pre-capture-hints.md)
 - [API reference (ai-assistant-guide)](./docs/ai-assistant-guide.md)
 - [Swift Package setup](./docs/swift-package.md)
 - [iOS device support](./docs/ios-device-support.md)
