@@ -4,7 +4,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -128,12 +127,13 @@ fun interface PreCaptureHintHook {
  * @param locationProvider supplied by the app. Called once per lookup to get a fresh location.
  *   If it throws, the lookup reports [PreCaptureHint.NoInformation] and the hook is not called.
  * @param onHint called with the context and the hint after each lookup started by
- *   [capturePhoto] or [startVideoStream]. It runs on `hintDispatcher`. Exceptions it throws are
- *   ignored. It is not called when `scope` is cancelled before the lookup finishes.
+ *   [capturePhoto] or [startVideoStream]. It runs in `scope`, so on the main thread with
+ *   Android's `lifecycleScope`. Exceptions it throws are ignored. It is not called when `scope`
+ *   is cancelled before the lookup finishes.
  * @param scope the scope that runs background lookups, for example an app or screen scope.
  * @param hintTimeoutMs time limit in milliseconds for one lookup, covering both
  *   `locationProvider` and the hook. Values of zero or less report [PreCaptureHint.NoInformation].
- * @param hintDispatcher dispatcher the lookup and `onHint` run on.
+ * @param hintDispatcher dispatcher `locationProvider` and the hook run on.
  */
 class PreCaptureHintGlassesClient(
     private val delegate: GlassesClient,
@@ -199,13 +199,11 @@ class PreCaptureHintGlassesClient(
                     context = PreCaptureContext(action, location)
                     currentHook.hint(context)
                 } ?: PreCaptureHint.NoInformation
-            } catch (e: TimeoutCancellationException) {
-                // A timeout raised inside the location provider or the hook, for example by their own
-                // withTimeout. If this coroutine itself was cancelled, rethrow instead.
+            } catch (e: CancellationException) {
+                // Raised inside the location provider or the hook, for example by their own withTimeout
+                // or a cancelled download. If this coroutine itself was cancelled, rethrow instead.
                 currentCoroutineContext().ensureActive()
                 PreCaptureHint.NoInformation
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
                 PreCaptureHint.NoInformation
             }

@@ -1715,7 +1715,7 @@ val photo = client.capturePhoto()
 val earlyHint = client.requestHint(CaptureAction.PHOTO)
 ```
 
-`onHint` runs on the hint dispatcher, not necessarily the main thread. Switch to the main thread before updating UI if needed. Exceptions thrown by `onHint` are ignored.
+`onHint` runs in `scope`. With `lifecycleScope` that is the main thread, so it can update the UI directly. Exceptions thrown by `onHint` are ignored.
 
 ## Plugging in an adapter
 

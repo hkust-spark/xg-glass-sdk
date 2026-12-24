@@ -307,6 +307,36 @@ class PreCaptureHintGlassesClientTest {
     }
 
     @Test
+    fun cancelledWorkInsideTheHookBecomesNoInformation() = runBlocking {
+        val download = CompletableDeferred<PreCaptureHint>().apply { cancel() }
+        assertCancelledWorkBecomesNoInformation(hook = { download.await() })
+    }
+
+    @Test
+    fun cancelledWorkInsideTheLocationProviderBecomesNoInformation() = runBlocking {
+        val location = CompletableDeferred<CaptureLocation>().apply { cancel() }
+        assertCancelledWorkBecomesNoInformation(hook = { found }, locationProvider = { location.await() })
+    }
+
+    private suspend fun assertCancelledWorkBecomesNoInformation(
+        hook: PreCaptureHintHook,
+        locationProvider: suspend () -> CaptureLocation? = { null },
+    ) {
+        val delivered = CompletableDeferred<PreCaptureHint>()
+        val client = wrapper(
+            hook = hook,
+            locationProvider = locationProvider,
+            onHint = { _, hint -> delivered.complete(hint) },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        client.capturePhoto()
+
+        assertSame(PreCaptureHint.NoInformation, withTimeout(5_000) { delivered.await() })
+        assertSame(PreCaptureHint.NoInformation, client.requestHint(CaptureAction.PHOTO))
+    }
+
+    @Test
     fun requestHintRethrowsWhenItsOwnCallerTimesOut() = runBlocking {
         val hookStarted = CompletableDeferred<Unit>()
         val client = wrapper(
@@ -481,24 +511,23 @@ class PreCaptureHintGlassesClientTest {
     }
 
     @Test
-    fun theLookupAndCallbackRunOnTheHintDispatcher() = runBlocking {
-        val hintDispatcher = RecordingDispatcher(Dispatchers.Default)
-        val done = CompletableDeferred<Unit>()
-        var dispatchesBeforeCallback = 0
+    fun theLookupRunsOnTheHintDispatcherAndOnHintRunsInTheScope() = runBlocking {
+        val hintDispatcher = TrackingDispatcher()
+        val scopeDispatcher = TrackingDispatcher()
+        val lookupsOnHintDispatcher = mutableListOf<Boolean>()
+        val onHintInScope = CompletableDeferred<Boolean>()
         val client = wrapper(
-            hook = { found },
-            onHint = { _, _ -> dispatchesBeforeCallback = hintDispatcher.dispatches; done.complete(Unit) },
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            hook = { lookupsOnHintDispatcher += hintDispatcher.isRunning; found },
+            onHint = { _, _ -> onHintInScope.complete(scopeDispatcher.isRunning) },
+            scope = CoroutineScope(SupervisorJob() + scopeDispatcher),
             hintDispatcher = hintDispatcher,
         )
 
         client.capturePhoto()
-        withTimeout(5_000) { done.await() }
-        assertTrue(dispatchesBeforeCallback > 0, "background lookup did not use hintDispatcher")
-
-        val before = hintDispatcher.dispatches
+        assertTrue(withTimeout(5_000) { onHintInScope.await() }, "onHint did not run in scope")
         client.requestHint(CaptureAction.PHOTO)
-        assertTrue(hintDispatcher.dispatches > before, "requestHint did not use hintDispatcher")
+
+        assertEquals(listOf(true, true), lookupsOnHintDispatcher)
     }
 
     // endregion
@@ -527,14 +556,23 @@ class PreCaptureHintGlassesClientTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
     }
 
-    private class RecordingDispatcher(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
-        var dispatches = 0
+    /** Runs one block at a time and knows whether it is running one. */
+    private class TrackingDispatcher : CoroutineDispatcher() {
+        private val delegate = Dispatchers.Default.limitedParallelism(1)
+        var isRunning = false
             private set
 
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            dispatches++
-            delegate.dispatch(context, block)
-        }
+        override fun dispatch(context: CoroutineContext, block: Runnable) = delegate.dispatch(
+            context,
+            Runnable {
+                isRunning = true
+                try {
+                    block.run()
+                } finally {
+                    isRunning = false
+                }
+            },
+        )
     }
 
     private class FakeClient : GlassesClient {
